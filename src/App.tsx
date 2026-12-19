@@ -10,7 +10,6 @@ import { DailyLoginModal, DailyRewardItem, getDailyLoginStatus } from './compone
 import { DailySpinModal, SpinPrize } from './components/DailySpinModal';
 import { BannerAd } from './components/BannerAd';
 import { CoinIcon } from './components/CoinIcon';
-import { getArrowColorItem } from './lib/ArrowColors';
 import {
   Play,
   Settings,
@@ -31,6 +30,7 @@ const MAX_EXTRA_SPINS_PER_DAY = 3;
 export default function App() {
   const [screen, setScreen] = useState<Screen>('splash');
   const [isWatchingAd, setIsWatchingAd] = useState(false);
+  const [isLoadingAd, setIsLoadingAd] = useState(false);
   const [save, setSave] = useState<SaveData | null>(null);
 
   const [currentLevelData, setCurrentLevelData] = useState<LevelData | null>(null);
@@ -56,7 +56,7 @@ export default function App() {
 
     const timer = window.setTimeout(() => {
       setScreen('home');
-    }, 1000);
+    }, 750);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -74,11 +74,20 @@ export default function App() {
         setIsWatchingAd(false);
         if (onReward) onReward();
         if (onComplete) onComplete();
-      }, 650);
+      }, 500);
+    };
+
+    const handleAdLoading = (e: Event) => {
+      const custom = e as CustomEvent<{ loading: boolean }>;
+      setIsLoadingAd(Boolean(custom.detail?.loading));
     };
 
     window.addEventListener('showAd', handleShowAd);
-    return () => window.removeEventListener('showAd', handleShowAd);
+    window.addEventListener('adLoading', handleAdLoading);
+    return () => {
+      window.removeEventListener('showAd', handleShowAd);
+      window.removeEventListener('adLoading', handleAdLoading);
+    };
   }, []);
 
   const updateSave = useCallback((updates: Partial<SaveData>) => {
@@ -135,12 +144,24 @@ export default function App() {
     [save, currentLevelData, isDaily, updateSave, startLevel, showToast]
   );
 
+  const notifyAdUnavailable = useCallback(() => {
+    showToast('Ad loading, please try again shortly');
+  }, [showToast]);
+
   const handleClaimReward = () => {
-    AdManager.showRewarded(() => finishWinAndAdvance(1), () => {});
+    AdManager.showRewarded(
+      () => finishWinAndAdvance(1),
+      () => {},
+      notifyAdUnavailable
+    );
   };
 
   const handleClaimDouble = () => {
-    AdManager.showRewarded(() => finishWinAndAdvance(2), () => {});
+    AdManager.showRewarded(
+      () => finishWinAndAdvance(2),
+      () => {},
+      notifyAdUnavailable
+    );
   };
 
   const handleMistake = useCallback(() => {
@@ -160,7 +181,8 @@ export default function App() {
         setShowLoseModal(false);
         showToast('Revived with 3 hearts');
       },
-      () => {}
+      () => {},
+      notifyAdUnavailable
     );
   };
 
@@ -187,11 +209,12 @@ export default function App() {
             onConfirmed();
             showToast('Level restarted!');
           },
-          () => {}
+          () => {},
+          notifyAdUnavailable
         );
       }
     },
-    [save, updateSave, showToast]
+    [save, updateSave, showToast, notifyAdUnavailable]
   );
 
   const handleRestartLose = () => {
@@ -218,11 +241,12 @@ export default function App() {
             });
             showToast('+1 Hint unlocked! Tap Hint to use.');
           },
-          () => {}
+          () => {},
+          notifyAdUnavailable
         );
       }
     },
-    [save, updateSave, showToast]
+    [save, updateSave, showToast, notifyAdUnavailable]
   );
 
   const handleClaimDailyLogin = (reward: DailyRewardItem, newStreak: number) => {
@@ -269,7 +293,7 @@ export default function App() {
   };
 
   const handleWatchAdForSpin = (callback: () => void) => {
-    AdManager.showRewarded(callback, () => {});
+    AdManager.showRewarded(callback, () => {}, notifyAdUnavailable);
   };
 
   const handleWatchAdForHint = () => {
@@ -284,7 +308,8 @@ export default function App() {
         audio.playCoin();
         showToast('+1 Hint added!');
       },
-      () => {}
+      () => {},
+      notifyAdUnavailable
     );
   };
 
@@ -323,24 +348,20 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Simulated Rewarded Ad Overlay */}
-      <AnimatePresence>
-        {isWatchingAd && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[120] bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center"
-          >
-            <div className="animate-spin rounded-full h-14 w-14 border-4 border-slate-700 border-t-blue-500 mb-4" />
-            <h2 className="font-display text-white text-2xl font-bold">Showing Ad...</h2>
-            <p className="text-slate-400 mt-2 text-sm max-w-xs">
-              Your reward unlocks automatically when complete.
-            </p>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Simulated Rewarded Ad / Native Loading Overlay */}
+      {(isWatchingAd || isLoadingAd) && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-4 border-slate-700 border-t-blue-500 mb-4" />
+          <h2 className="font-display text-white text-xl font-bold">
+            {isLoadingAd ? 'Loading Ad...' : 'Showing Ad...'}
+          </h2>
+          <p className="text-slate-400 mt-1.5 text-sm max-w-xs">
+            Your reward unlocks automatically when complete.
+          </p>
+        </div>
+      )}
 
+      <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
       <AnimatePresence mode="wait">
         {/* SPLASH */}
         {screen === 'splash' && (
@@ -527,18 +548,18 @@ export default function App() {
               <div className="w-full max-w-[300px] flex flex-col gap-3.5">
                 <button
                   onClick={() => startLevel(save.currentLevel, false)}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-blue-500 via-blue-600 to-blue-700 border-b-[5px] border-blue-900 text-white font-display text-xl font-extrabold shadow-[0_12px_24px_rgba(37,99,235,0.34),inset_0_2px_1px_rgba(255,255,255,0.35)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-all"
+                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-blue-500 via-blue-600 to-blue-700 border-b-[5px] border-blue-900 text-white font-display text-xl font-extrabold shadow-[0_10px_20px_rgba(37,99,235,0.32),inset_0_2px_1px_rgba(255,255,255,0.35)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
-                  <span className="pointer-events-none absolute inset-x-5 top-1 h-2.5 rounded-full bg-white/25 blur-[1px]" />
+                  <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/25" />
                   <Play size={22} className="fill-white relative z-10" />
                   <span className="relative z-10">Play Level {save.currentLevel}</span>
                 </button>
 
                 <button
                   onClick={() => startLevel(1, true)}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-amber-400 via-orange-500 to-orange-600 border-b-[5px] border-orange-800 text-white font-display text-xl font-extrabold shadow-[0_12px_24px_rgba(234,88,12,0.3),inset_0_2px_1px_rgba(255,255,255,0.38)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-all"
+                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-amber-400 via-orange-500 to-orange-600 border-b-[5px] border-orange-800 text-white font-display text-xl font-extrabold shadow-[0_10px_20px_rgba(234,88,12,0.28),inset_0_2px_1px_rgba(255,255,255,0.38)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
-                  <span className="pointer-events-none absolute inset-x-5 top-1 h-2.5 rounded-full bg-white/25 blur-[1px]" />
+                  <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/25" />
                   <Trophy size={21} className="relative z-10 shrink-0" />
                   <span className="relative z-10">Daily Challenge</span>
                 </button>
@@ -548,17 +569,14 @@ export default function App() {
                     audio.playTap();
                     setScreen('shop');
                   }}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-b-[5px] border-slate-950 text-white font-display text-xl font-extrabold shadow-[0_12px_24px_rgba(15,23,42,0.32),inset_0_2px_1px_rgba(255,255,255,0.22)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-all"
+                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-b-[5px] border-slate-950 text-white font-display text-xl font-extrabold shadow-[0_10px_20px_rgba(15,23,42,0.3),inset_0_2px_1px_rgba(255,255,255,0.22)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
-                  <span className="pointer-events-none absolute inset-x-5 top-1 h-2.5 rounded-full bg-white/15 blur-[1px]" />
+                  <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/15" />
                   <Palette size={21} className="relative z-10 shrink-0 text-amber-300" />
                   <span className="relative z-10">Color Shop</span>
                 </button>
               </div>
             </main>
-
-            {/* Bottom Banner Ad on Home Screen */}
-            <BannerAd />
           </motion.div>
         )}
 
@@ -670,7 +688,7 @@ export default function App() {
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
-                  className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+                  className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4"
                   onClick={() => setConfirmReset(false)}
                 >
                   <motion.div
@@ -793,7 +811,7 @@ export default function App() {
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
-                  className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-5"
+                  className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5"
                 >
                   <motion.div
                     initial={{ scale: 0.9, y: 24 }}
@@ -843,7 +861,7 @@ export default function App() {
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
-                  className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-5"
+                  className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5"
                 >
                   <motion.div
                     initial={{ scale: 0.9, y: 24 }}
@@ -888,6 +906,10 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+      </div>
+
+      {/* Persistent Banner Ad across Home & Gameplay (never unmounts on screen switch!) */}
+      {(screen === 'home' || screen === 'gameplay') && <BannerAd />}
 
       {/* Home Modals */}
       <AnimatePresence>

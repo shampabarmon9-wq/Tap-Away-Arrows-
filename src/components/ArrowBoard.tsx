@@ -1,11 +1,9 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Arrow, LevelData, Direction, Point } from '../types';
 import { audio } from '../lib/Audio';
 import { getArrowColorItem } from '../lib/ArrowColors';
-import { Lightbulb, RotateCcw, ZoomIn, ZoomOut, Maximize, Ruler, Pointer, Play } from 'lucide-react';
+import { Lightbulb, RotateCcw, ZoomIn, ZoomOut, Maximize, Ruler, Play } from 'lucide-react';
 import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from 'react-zoom-pan-pinch';
-import { BannerAd } from './BannerAd';
 import { CoinIcon } from './CoinIcon';
 
 export const RESTART_COST = 200;
@@ -28,6 +26,13 @@ const CORNER_R = 21; // Generous curve radius for smooth snake-like bends
 const ESCAPE_DURATION_MS = 460;
 const TAP_MAX_MOVE_PX = 14;
 const HIT_RADIUS_SVG = 38; // Forgiving hit radius around every arrow body/head
+const ESCAPE_EASE = 'cubic-bezier(0.32, 0.04, 0.25, 1)';
+
+function roundedRectPath(x: number, y: number, w: number, h: number, r: number): string {
+  const x2 = x + w;
+  const y2 = y + h;
+  return `M${x + r} ${y}H${x2 - r}Q${x2} ${y} ${x2} ${y + r}V${y2 - r}Q${x2} ${y2} ${x2 - r} ${y2}H${x + r}Q${x} ${y2} ${x} ${y2 - r}V${y + r}Q${x} ${y} ${x + r} ${y}Z`;
+}
 
 function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1;
@@ -71,7 +76,6 @@ function distanceToArrow(px: number, py: number, arrow: Arrow): number {
     const d = distToSegment(px, py, x1, y1, x2, y2);
     if (d < best) best = d;
   }
-  // Slightly widen sensitivity right around the arrowhead tip
   const head = getHeadAnchor(arrow);
   const tipOffset = 10;
   const tx =
@@ -152,6 +156,96 @@ function buildSmoothArrowPath(
   return { d, bodyLength: length };
 }
 
+function getArrowHeadPoints(dir: Direction, cx: number, cy: number): string {
+  const tip = 19;
+  const back = 12;
+  const width = 16.5;
+  if (dir === 'UP')
+    return `${cx},${cy - tip} ${cx - width},${cy + back} ${cx},${cy + back - 6} ${cx + width},${cy + back}`;
+  if (dir === 'DOWN')
+    return `${cx},${cy + tip} ${cx - width},${cy - back} ${cx},${cy - back + 6} ${cx + width},${cy - back}`;
+  if (dir === 'LEFT')
+    return `${cx - tip},${cy} ${cx + back},${cy - width} ${cx + back - 6},${cy} ${cx + back},${cy + width}`;
+  return `${cx + tip},${cy} ${cx - back},${cy - width} ${cx - back + 6},${cy} ${cx - back},${cy + width}`;
+}
+
+// Pure GPU-accelerated escaping arrow (mounted ONLY while a single arrow flies out)
+const EscapingArrowOverlay: React.FC<{
+  d: string;
+  bodyLength: number;
+  headAnchorX: number;
+  headAnchorY: number;
+  headPoints: string;
+  strokeWidth: number;
+  dx: number;
+  dy: number;
+  escapeDist: number;
+}> = ({ d, bodyLength, headAnchorX, headAnchorY, headPoints, strokeWidth, dx, dy, escapeDist }) => {
+  const [launched, setLaunched] = useState(false);
+
+  useEffect(() => {
+    let inner = 0;
+    const outer = window.requestAnimationFrame(() => {
+      inner = window.requestAnimationFrame(() => setLaunched(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(outer);
+      if (inner) window.cancelAnimationFrame(inner);
+    };
+  }, []);
+
+  const fullPath = `${d} L ${headAnchorX + dx} ${headAnchorY + dy}`;
+
+  return (
+    <g>
+      <path
+        d={fullPath}
+        stroke="#2563EB"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+        strokeDasharray={`${Math.max(bodyLength, 0.1)} ${escapeDist + 2600}`}
+        style={{
+          strokeDashoffset: launched ? -escapeDist : 0,
+          transition: `stroke-dashoffset ${ESCAPE_DURATION_MS}ms ${ESCAPE_EASE}`,
+          willChange: 'stroke-dashoffset',
+        }}
+      />
+      <polygon
+        points={headPoints}
+        fill="#2563EB"
+        stroke="#2563EB"
+        strokeWidth="3"
+        strokeLinejoin="round"
+        style={{
+          transform: launched ? `translate(${dx}px, ${dy}px)` : 'translate(0px, 0px)',
+          transition: `transform ${ESCAPE_DURATION_MS}ms ${ESCAPE_EASE}`,
+          willChange: 'transform',
+        }}
+      />
+    </g>
+  );
+};
+
+// Pure SVG pulsing hint indicator (zero <foreignObject>, zero CSS blur filter!)
+const HintMarkerSvg: React.FC<{ x: number; y: number }> = React.memo(({ x, y }) => (
+  <g transform={`translate(${x}, ${y})`}>
+    <circle r="28" fill="#F59E0B" className="hint-ring-pulse" />
+    <circle r="16" fill="#FDE68A" fillOpacity="0.6" stroke="#F59E0B" strokeWidth="3" />
+    <g className="hint-float" transform="translate(-14, -44)">
+      <path
+        d="M14 4 L26 24 H18 V36 H10 V24 H2 Z"
+        fill="#FFFFFF"
+        stroke="#0F172A"
+        strokeWidth="3"
+        strokeLinejoin="round"
+        transform="rotate(180 14 20)"
+      />
+    </g>
+  </g>
+));
+
 interface ArrowItemProps {
   arrow: Arrow;
   isEscaping: boolean;
@@ -160,127 +254,84 @@ interface ArrowItemProps {
   paintRef: string;
   isWhite: boolean;
   escapeDist: number;
-  getArrowHead: (dir: Direction, cx: number, cy: number) => string;
 }
 
 const ArrowItem = React.memo(
-  ({
-    arrow,
-    isEscaping,
-    isHinted,
-    isShaking,
-    paintRef,
-    isWhite,
-    escapeDist,
-    getArrowHead,
-  }: ArrowItemProps) => {
-    const { x: headAnchorX, y: headAnchorY } = getHeadAnchor(arrow);
+  ({ arrow, isEscaping, isHinted, isShaking, paintRef, isWhite, escapeDist }: ArrowItemProps) => {
+    const geom = useMemo(() => {
+      const anchor = getHeadAnchor(arrow);
+      const { d, bodyLength } = buildSmoothArrowPath(arrow, anchor.x, anchor.y);
+      const headPoints = getArrowHeadPoints(arrow.direction, anchor.x, anchor.y);
+      return {
+        d,
+        bodyLength,
+        headAnchorX: anchor.x,
+        headAnchorY: anchor.y,
+        headPoints,
+        strokeWidth: arrow.cells.length === 1 ? 11 : 10,
+      };
+    }, [arrow]);
 
-    const { d, bodyLength } = React.useMemo(
-      () => buildSmoothArrowPath(arrow, headAnchorX, headAnchorY),
-      [arrow, headAnchorX, headAnchorY]
-    );
+    if (isEscaping) {
+      let dx = 0;
+      let dy = 0;
+      if (arrow.direction === 'UP') dy = -escapeDist;
+      else if (arrow.direction === 'DOWN') dy = escapeDist;
+      else if (arrow.direction === 'LEFT') dx = -escapeDist;
+      else if (arrow.direction === 'RIGHT') dx = escapeDist;
 
-    let dx = 0;
-    let dy = 0;
-    if (arrow.direction === 'UP') dy = -escapeDist;
-    if (arrow.direction === 'DOWN') dy = escapeDist;
-    if (arrow.direction === 'LEFT') dx = -escapeDist;
-    if (arrow.direction === 'RIGHT') dx = escapeDist;
+      return (
+        <EscapingArrowOverlay
+          d={geom.d}
+          bodyLength={geom.bodyLength}
+          headAnchorX={geom.headAnchorX}
+          headAnchorY={geom.headAnchorY}
+          headPoints={geom.headPoints}
+          strokeWidth={geom.strokeWidth}
+          dx={dx}
+          dy={dy}
+          escapeDist={escapeDist}
+        />
+      );
+    }
 
-    const fullPath = `${d} L ${headAnchorX + dx} ${headAnchorY + dy}`;
-
-    const isLightColor = isWhite && !isShaking && !isEscaping && !isHinted;
-    const color = isShaking
-      ? '#EF4444'
-      : isEscaping
-      ? '#2563EB'
-      : isHinted
-      ? '#F59E0B'
-      : paintRef;
-
-    const strokeWidth = arrow.cells.length === 1 ? 11 : 10;
+    const isLightColor = isWhite && !isShaking && !isHinted;
+    const color = isShaking ? '#EF4444' : isHinted ? '#F59E0B' : paintRef;
 
     return (
-      <motion.g
-        animate={isShaking ? { x: [-5, 5, -4, 4, 0] } : { x: 0 }}
-        transition={{ duration: 0.24 }}
-        style={{ willChange: 'transform', pointerEvents: 'none' }}
-      >
+      <g className={isShaking ? 'arrow-shake' : undefined}>
         {isLightColor && (
           <path
-            d={d}
+            d={geom.d}
             stroke="#334155"
-            strokeWidth={strokeWidth + 4.5}
+            strokeWidth={geom.strokeWidth + 4.5}
             strokeLinecap="round"
             strokeLinejoin="round"
             fill="none"
             opacity="0.5"
           />
         )}
-
-        <motion.path
-          style={{ willChange: 'stroke-dashoffset' }}
-          d={fullPath}
+        <path
+          d={geom.d}
           stroke={color}
-          strokeWidth={strokeWidth}
+          strokeWidth={geom.strokeWidth}
           strokeLinecap="round"
           strokeLinejoin="round"
           fill="none"
-          strokeDasharray={`${Math.max(bodyLength, 0.1)} ${escapeDist + 2600}`}
-          initial={{ strokeDashoffset: 0 }}
-          animate={isEscaping ? { strokeDashoffset: -escapeDist } : { strokeDashoffset: 0 }}
-          transition={{ duration: ESCAPE_DURATION_MS / 1000, ease: [0.32, 0.04, 0.25, 1] }}
         />
-
-        <motion.g
-          style={{ willChange: 'transform' }}
-          initial={{ x: 0, y: 0 }}
-          animate={isEscaping ? { x: dx, y: dy } : { x: 0, y: 0 }}
-          transition={{ duration: ESCAPE_DURATION_MS / 1000, ease: [0.32, 0.04, 0.25, 1] }}
-        >
-          <polygon
-            points={getArrowHead(arrow.direction, headAnchorX, headAnchorY)}
-            fill={color}
-            stroke={isLightColor ? '#334155' : color}
-            strokeWidth={isLightColor ? '2.5' : '3'}
-            strokeLinejoin="round"
-          />
-        </motion.g>
-
-        {isHinted && !isEscaping && (
-          <motion.g
-            initial={{ y: -8, opacity: 0 }}
-            animate={{ y: [0, -10, 0], opacity: 1 }}
-            transition={{ repeat: Infinity, duration: 0.9, ease: 'easeInOut' }}
-            className="pointer-events-none"
-          >
-            <foreignObject
-              x={headAnchorX - 44}
-              y={headAnchorY - 44}
-              width="88"
-              height="88"
-              style={{ overflow: 'visible' }}
-            >
-              <div className="flex items-center justify-center w-full h-full">
-                <div className="relative flex items-center justify-center">
-                  <div className="absolute inset-0 bg-amber-300 rounded-full animate-ping opacity-45 blur-sm" />
-                  <Pointer
-                    size={76}
-                    fill="#FFFFFF"
-                    stroke="#0F172A"
-                    strokeWidth={1.75}
-                    className="drop-shadow-xl relative z-10"
-                  />
-                </div>
-              </div>
-            </foreignObject>
-          </motion.g>
-        )}
-      </motion.g>
+        <polygon
+          points={geom.headPoints}
+          fill={color}
+          stroke={isLightColor ? '#334155' : color}
+          strokeWidth={isLightColor ? '2.5' : '3'}
+          strokeLinejoin="round"
+        />
+        {isHinted && <HintMarkerSvg x={geom.headAnchorX} y={geom.headAnchorY} />}
+      </g>
     );
   },
   (prev, next) =>
+    prev.arrow === next.arrow &&
     prev.isEscaping === next.isEscaping &&
     prev.isHinted === next.isHinted &&
     prev.isShaking === next.isShaking &&
@@ -313,13 +364,11 @@ export const ArrowBoard: React.FC<Props> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const transformRef = useRef<ReactZoomPanPinchRef | null>(null);
 
-  // Deterministic timers for escape removal, win trigger, and shake clearing
   const escapeTimersRef = useRef<Map<string, number>>(new Map());
   const shakeTimerRef = useRef<number | null>(null);
   const winTimerRef = useRef<number | null>(null);
   const winTriggeredRef = useRef(false);
 
-  // Capture-phase single-pointer tap tracking (immune to TransformComponent cancel glitches)
   const activePointersRef = useRef<Set<number>>(new Set());
   const tapStartRef = useRef<{ x: number; y: number; time: number; pointerId: number } | null>(null);
   const isPinchRef = useRef(false);
@@ -335,6 +384,8 @@ export const ArrowBoard: React.FC<Props> = ({
   const escapeDist = Math.max(2200, Math.max(boardW, boardH) * 1.5);
   const hasFreeReset = freeResets > 0;
   const canAffordRestart = coins >= RESTART_COST;
+
+  const escapingSet = useMemo(() => new Set(escapingIds), [escapingIds]);
 
   const clearAllTimers = useCallback(() => {
     escapeTimersRef.current.forEach((tid) => window.clearTimeout(tid));
@@ -370,40 +421,26 @@ export const ArrowBoard: React.FC<Props> = ({
     return () => clearAllTimers();
   }, [clearAllTimers]);
 
-  const { silhouetteOutline, silhouetteFill } = React.useMemo(() => {
+  // Merge all silhouette cells into just 2 single SVG paths (cuts 1,000+ DOM nodes down to 2!)
+  const { silhouetteOutlineD, silhouetteFillD } = useMemo(() => {
     const seen = new Set<string>();
-    const outline: React.ReactElement[] = [];
-    const fill: React.ReactElement[] = [];
-    levelData.arrows.forEach((a) => {
-      a.cells.forEach((c) => {
+    const outlineParts: string[] = [];
+    const fillParts: string[] = [];
+    for (let i = 0; i < levelData.arrows.length; i++) {
+      const cells = levelData.arrows[i].cells;
+      for (let j = 0; j < cells.length; j++) {
+        const c = cells[j];
         const key = `${c.x},${c.y}`;
-        if (seen.has(key)) return;
+        if (seen.has(key)) continue;
         seen.add(key);
-        outline.push(
-          <rect
-            key={`o_${key}`}
-            x={c.x * S - 5}
-            y={c.y * S - 5}
-            width={S + 10}
-            height={S + 10}
-            rx={24}
-            fill="#CBD5E1"
-          />
-        );
-        fill.push(
-          <rect
-            key={`f_${key}`}
-            x={c.x * S - 1}
-            y={c.y * S - 1}
-            width={S + 2}
-            height={S + 2}
-            rx={20}
-            fill="#E7EEF8"
-          />
-        );
-      });
-    });
-    return { silhouetteOutline: outline, silhouetteFill: fill };
+        outlineParts.push(roundedRectPath(c.x * S - 5, c.y * S - 5, S + 10, S + 10, 24));
+        fillParts.push(roundedRectPath(c.x * S - 1, c.y * S - 1, S + 2, S + 2, 20));
+      }
+    }
+    return {
+      silhouetteOutlineD: outlineParts.join(' '),
+      silhouetteFillD: fillParts.join(' '),
+    };
   }, [levelData.arrows]);
 
   const triggerHaptic = useCallback(
@@ -418,12 +455,12 @@ export const ArrowBoard: React.FC<Props> = ({
 
   const checkCanEscape = useCallback(
     (arrow: Arrow, currentArrows: Arrow[], currentlyEscaping: string[]) => {
-      const solidArrows = currentArrows.filter(
-        (a) => !currentlyEscaping.includes(a.id) && a.id !== arrow.id
-      );
+      const escaping = new Set(currentlyEscaping);
       const grid = new Uint8Array(levelData.width * levelData.height);
-      for (let i = 0; i < solidArrows.length; i++) {
-        const cells = solidArrows[i].cells;
+      for (let i = 0; i < currentArrows.length; i++) {
+        const a = currentArrows[i];
+        if (a.id === arrow.id || escaping.has(a.id)) continue;
+        const cells = a.cells;
         for (let j = 0; j < cells.length; j++) {
           const c = cells[j];
           grid[c.y * levelData.width + c.x] = 1;
@@ -480,10 +517,9 @@ export const ArrowBoard: React.FC<Props> = ({
         setEscapingIds(nextEscaping);
         setHintedId((curr) => (curr === arrow.id ? null : curr));
 
-        // Deterministic removal timer guarantees arrow never gets stuck mid-flight
         const existing = escapeTimersRef.current.get(arrow.id);
         if (existing) window.clearTimeout(existing);
-        const tid = window.setTimeout(() => handleEscapeComplete(arrow.id), ESCAPE_DURATION_MS + 20);
+        const tid = window.setTimeout(() => handleEscapeComplete(arrow.id), ESCAPE_DURATION_MS + 35);
         escapeTimersRef.current.set(arrow.id, tid);
       } else {
         audio.playError();
@@ -500,7 +536,6 @@ export const ArrowBoard: React.FC<Props> = ({
     [checkCanEscape, triggerHaptic, handleEscapeComplete, onMistake]
   );
 
-  // Convert exact client screen coordinate into SVG board space (accurate at every zoom/pan level)
   const findArrowAtClientPoint = useCallback((clientX: number, clientY: number): Arrow | null => {
     const svg = svgRef.current;
     if (!svg) return null;
@@ -513,13 +548,13 @@ export const ArrowBoard: React.FC<Props> = ({
     const svgPt = pt.matrixTransform(ctm.inverse());
 
     const activeArrows = arrowsRef.current;
-    const escaping = escapingIdsRef.current;
+    const escaping = new Set(escapingIdsRef.current);
     let bestArrow: Arrow | null = null;
     let bestDist = HIT_RADIUS_SVG;
 
     for (let i = 0; i < activeArrows.length; i++) {
       const a = activeArrows[i];
-      if (escaping.includes(a.id)) continue;
+      if (escaping.has(a.id)) continue;
       const d = distanceToArrow(svgPt.x, svgPt.y, a);
       if (d < bestDist) {
         bestDist = d;
@@ -530,7 +565,6 @@ export const ArrowBoard: React.FC<Props> = ({
     return bestArrow;
   }, []);
 
-  // Capture-phase tap detection on the board container so every single tap fires on the very first press
   const handleBoardPointerDownCapture = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement | null)?.closest('button')) return;
     activePointersRef.current.add(e.pointerId);
@@ -619,21 +653,24 @@ export const ArrowBoard: React.FC<Props> = ({
     setIsScaleMode((v) => !v);
   };
 
-  const sightLines = React.useMemo(() => {
+  const sightLines = useMemo(() => {
     if (!isScaleMode) return null;
     const grid = new Uint8Array(levelData.width * levelData.height);
-    arrows.forEach((a) => {
-      if (!escapingIds.includes(a.id)) {
-        a.cells.forEach((c) => {
+    for (let i = 0; i < arrows.length; i++) {
+      const a = arrows[i];
+      if (!escapingSet.has(a.id)) {
+        for (let j = 0; j < a.cells.length; j++) {
+          const c = a.cells[j];
           grid[c.y * levelData.width + c.x] = 1;
-        });
+        }
       }
-    });
+    }
 
     const elements: React.ReactElement[] = [];
 
-    arrows.forEach((arrow) => {
-      if (escapingIds.includes(arrow.id)) return;
+    for (let i = 0; i < arrows.length; i++) {
+      const arrow = arrows[i];
+      if (escapingSet.has(arrow.id)) continue;
       const head = arrow.cells[arrow.cells.length - 1];
       const sx = head.x * S + S / 2;
       const sy = head.y * S + S / 2;
@@ -666,7 +703,7 @@ export const ArrowBoard: React.FC<Props> = ({
         if (arrow.direction === 'RIGHT') ex = boardW + 34;
 
         elements.push(
-          <g key={`ray_${arrow.id}`} className="pointer-events-none">
+          <g key={`ray_${arrow.id}`}>
             <line
               x1={sx}
               y1={sy}
@@ -685,7 +722,7 @@ export const ArrowBoard: React.FC<Props> = ({
         const ex = cx * S + S / 2;
         const ey = cy * S + S / 2;
         elements.push(
-          <g key={`ray_${arrow.id}`} className="pointer-events-none">
+          <g key={`ray_${arrow.id}`}>
             <line
               x1={sx}
               y1={sy}
@@ -707,25 +744,10 @@ export const ArrowBoard: React.FC<Props> = ({
           </g>
         );
       }
-    });
+    }
 
     return elements;
-  }, [isScaleMode, arrows, escapingIds, levelData.width, levelData.height, boardW, boardH]);
-
-  const getArrowHead = useCallback((dir: Direction, cx: number, cy: number) => {
-    const tip = 19;
-    const back = 12;
-    const width = 16.5;
-    if (dir === 'UP')
-      return `${cx},${cy - tip} ${cx - width},${cy + back} ${cx},${cy + back - 6} ${cx + width},${cy + back}`;
-    if (dir === 'DOWN')
-      return `${cx},${cy + tip} ${cx - width},${cy - back} ${cx},${cy - back + 6} ${cx + width},${cy - back}`;
-    if (dir === 'LEFT')
-      return `${cx - tip},${cy} ${cx + back},${cy - width} ${cx + back - 6},${cy} ${cx + back},${cy + width}`;
-    if (dir === 'RIGHT')
-      return `${cx + tip},${cy} ${cx - back},${cy - width} ${cx - back + 6},${cy} ${cx - back},${cy + width}`;
-    return '';
-  }, []);
+  }, [isScaleMode, arrows, escapingSet, levelData.width, levelData.height, boardW, boardH]);
 
   const remainingCount = Math.max(0, arrows.length - escapingIds.length);
   const totalCount = levelData.arrows.length;
@@ -772,28 +794,28 @@ export const ArrowBoard: React.FC<Props> = ({
                   <button
                     onClick={() => zoomIn()}
                     aria-label="Zoom in"
-                    className="w-10 h-10 bg-white/95 border border-slate-200 shadow-sm rounded-full flex items-center justify-center text-slate-700 active:scale-95 transition-transform"
+                    className="w-10 h-10 bg-white border border-slate-200 shadow-sm rounded-full flex items-center justify-center text-slate-700 active:scale-95 transition-transform"
                   >
                     <ZoomIn size={18} />
                   </button>
                   <button
                     onClick={() => zoomOut()}
                     aria-label="Zoom out"
-                    className="w-10 h-10 bg-white/95 border border-slate-200 shadow-sm rounded-full flex items-center justify-center text-slate-700 active:scale-95 transition-transform"
+                    className="w-10 h-10 bg-white border border-slate-200 shadow-sm rounded-full flex items-center justify-center text-slate-700 active:scale-95 transition-transform"
                   >
                     <ZoomOut size={18} />
                   </button>
                   <button
                     onClick={() => resetTransform()}
                     aria-label="Fit shape"
-                    className="w-10 h-10 bg-white/95 border border-slate-200 shadow-sm rounded-full flex items-center justify-center text-slate-700 active:scale-95 transition-transform"
+                    className="w-10 h-10 bg-white border border-slate-200 shadow-sm rounded-full flex items-center justify-center text-slate-700 active:scale-95 transition-transform"
                   >
                     <Maximize size={18} />
                   </button>
                 </div>
 
                 {isScaleMode && (
-                  <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2.5 bg-white/92 backdrop-blur-sm border border-slate-200 px-3 py-1.5 rounded-full text-[11px] font-bold text-slate-700 shadow-sm z-10">
+                  <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2.5 bg-white border border-slate-200 px-3 py-1.5 rounded-full text-[11px] font-bold text-slate-700 shadow-sm z-10">
                     <span className="flex items-center gap-1">
                       <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                       Clear
@@ -806,7 +828,7 @@ export const ArrowBoard: React.FC<Props> = ({
                 )}
 
                 {levelData.width >= 26 && (
-                  <div className="pointer-events-none absolute left-3 bottom-3 bg-slate-900/70 backdrop-blur-sm text-white text-[11px] font-semibold px-2.5 py-1 rounded-full">
+                  <div className="pointer-events-none absolute left-3 bottom-3 bg-slate-900/80 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full">
                     Pinch or + to zoom
                   </div>
                 )}
@@ -826,7 +848,8 @@ export const ArrowBoard: React.FC<Props> = ({
                     ref={svgRef}
                     viewBox={`-44 -44 ${boardW + 88} ${boardH + 88}`}
                     preserveAspectRatio="xMidYMid meet"
-                    className="w-full h-full overflow-visible"
+                    pointerEvents="none"
+                    className="w-full h-full overflow-visible gpu-layer"
                   >
                     {colorItem.isGradient && colorItem.gradientStops && (
                       <defs>
@@ -845,30 +868,28 @@ export const ArrowBoard: React.FC<Props> = ({
                       </defs>
                     )}
 
-                    {/* Seamless organic fruit/animal silhouette backing */}
-                    <g className="pointer-events-none" opacity="0.58">
-                      {silhouetteOutline}
-                      {silhouetteFill}
+                    {/* Seamless silhouette backing merged into just 2 SVG paths */}
+                    <g opacity="0.58">
+                      <path d={silhouetteOutlineD} fill="#CBD5E1" />
+                      <path d={silhouetteFillD} fill="#E7EEF8" />
                     </g>
 
                     {/* Laser sight rays rendered clearly */}
-                    {isScaleMode && <g className="pointer-events-none">{sightLines}</g>}
+                    {isScaleMode && <g>{sightLines}</g>}
 
-                    <AnimatePresence>
-                      {arrows.map((arrow) => (
-                        <ArrowItem
-                          key={arrow.id}
-                          arrow={arrow}
-                          isEscaping={escapingIds.includes(arrow.id)}
-                          isHinted={hintedId === arrow.id}
-                          isShaking={shakeId === arrow.id}
-                          paintRef={paintRef}
-                          isWhite={isWhite}
-                          escapeDist={escapeDist}
-                          getArrowHead={getArrowHead}
-                        />
-                      ))}
-                    </AnimatePresence>
+                    {/* Ultra-lightweight arrow layer (zero Framer Motion wrappers) */}
+                    {arrows.map((arrow) => (
+                      <ArrowItem
+                        key={arrow.id}
+                        arrow={arrow}
+                        isEscaping={escapingSet.has(arrow.id)}
+                        isHinted={hintedId === arrow.id}
+                        isShaking={shakeId === arrow.id}
+                        paintRef={paintRef}
+                        isWhite={isWhite}
+                        escapeDist={escapeDist}
+                      />
+                    ))}
                   </svg>
                 </TransformComponent>
               </>
@@ -876,12 +897,12 @@ export const ArrowBoard: React.FC<Props> = ({
           </TransformWrapper>
         </div>
 
-        {/* Classic Round Circular Buttons — Hint | Sight Lasers | Restart (Free x3 -> 200 Coins -> Ad) */}
-        <div className="flex flex-row justify-center items-center gap-6 py-3.5">
+        {/* Classic Round Circular Buttons — Hint | Sight Lasers | Restart */}
+        <div className="flex flex-row justify-center items-center gap-6 py-3">
           <button
             onClick={handleHintClick}
             aria-label="Hint"
-            className="w-16 h-16 rounded-full bg-white border border-blue-200 shadow-[0_6px_0_rgba(191,219,254,0.9),0_10px_20px_rgba(37,99,235,0.14)] flex items-center justify-center text-blue-600 active:translate-y-1 active:shadow-sm transition-all relative"
+            className="w-16 h-16 rounded-full bg-white border border-blue-200 shadow-[0_5px_0_rgba(191,219,254,0.95)] flex items-center justify-center text-blue-600 active:translate-y-1 transition-transform relative"
           >
             <Lightbulb size={28} strokeWidth={2.2} />
             <span className="absolute -top-1.5 -right-1.5 min-w-[26px] h-[22px] px-1.5 rounded-full bg-blue-600 text-white text-[10px] font-extrabold border-2 border-white shadow-sm flex items-center justify-center leading-none tabular-nums">
@@ -892,10 +913,10 @@ export const ArrowBoard: React.FC<Props> = ({
           <button
             onClick={handleScaleClick}
             aria-label="Sight mode"
-            className={`w-16 h-16 rounded-full border flex items-center justify-center active:translate-y-1 active:shadow-sm transition-all ${
+            className={`w-16 h-16 rounded-full border flex items-center justify-center active:translate-y-1 transition-transform ${
               isScaleMode
-                ? 'bg-emerald-600 border-emerald-700 text-white shadow-[0_6px_0_rgba(4,120,87,0.8),0_10px_20px_rgba(16,185,129,0.28)]'
-                : 'bg-white border-emerald-200 text-emerald-600 shadow-[0_6px_0_rgba(167,243,208,0.9),0_10px_20px_rgba(16,185,129,0.14)]'
+                ? 'bg-emerald-600 border-emerald-700 text-white shadow-[0_5px_0_rgba(4,120,87,0.85)]'
+                : 'bg-white border-emerald-200 text-emerald-600 shadow-[0_5px_0_rgba(167,243,208,0.95)]'
             }`}
           >
             <Ruler size={28} strokeWidth={2.2} />
@@ -907,7 +928,7 @@ export const ArrowBoard: React.FC<Props> = ({
               setShowRestartConfirm(true);
             }}
             aria-label="Restart level"
-            className="w-16 h-16 rounded-full bg-white border border-amber-200 shadow-[0_6px_0_rgba(253,230,138,0.9),0_10px_20px_rgba(245,158,11,0.15)] flex items-center justify-center text-slate-800 active:translate-y-1 active:shadow-sm transition-all relative"
+            className="w-16 h-16 rounded-full bg-white border border-amber-200 shadow-[0_5px_0_rgba(253,230,138,0.95)] flex items-center justify-center text-slate-800 active:translate-y-1 transition-transform relative"
           >
             <RotateCcw size={27} strokeWidth={2.2} />
             <span
@@ -925,81 +946,70 @@ export const ArrowBoard: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Dedicated Bottom Banner Ad */}
-      <BannerAd />
-
-      {/* Restart Confirmation Modal (Free x3 -> 200 Coins -> Rewarded Ad) */}
-      <AnimatePresence>
-        {showRestartConfirm && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-5"
-            onClick={() => setShowRestartConfirm(false)}
+      {/* Restart Confirmation Modal (no expensive backdrop-blur on Android) */}
+      {showRestartConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5"
+          onClick={() => setShowRestartConfirm(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 flex flex-col items-center text-center"
           >
-            <motion.div
-              initial={{ scale: 0.92, y: 18, opacity: 0 }}
-              animate={{ scale: 1, y: 0, opacity: 1 }}
-              exit={{ scale: 0.92, y: 14, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-xs bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 flex flex-col items-center text-center"
+            <div
+              className={`w-16 h-16 rounded-full border flex items-center justify-center mb-3 ${
+                hasFreeReset
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                  : 'bg-amber-50 border-amber-200 text-amber-600'
+              }`}
             >
-              <div
-                className={`w-16 h-16 rounded-full border flex items-center justify-center mb-3 ${
-                  hasFreeReset
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
-                    : 'bg-amber-50 border-amber-200 text-amber-600'
-                }`}
-              >
-                <RotateCcw size={30} strokeWidth={2.4} />
-              </div>
-              <h3 className="font-display text-2xl font-extrabold text-slate-900 mb-1">
-                Restart Level?
-              </h3>
-              <p className="text-sm text-slate-500 mb-5">
-                {hasFreeReset
-                  ? `Use 1 free restart (${freeResets} left) to reset all arrows and refill 3 hearts.`
+              <RotateCcw size={30} strokeWidth={2.4} />
+            </div>
+            <h3 className="font-display text-2xl font-extrabold text-slate-900 mb-1">
+              Restart Level?
+            </h3>
+            <p className="text-sm text-slate-500 mb-5">
+              {hasFreeReset
+                ? `Use 1 free restart (${freeResets} left) to reset all arrows and refill 3 hearts.`
+                : canAffordRestart
+                ? `Use ${RESTART_COST} coins to reset all arrows and refill 3 hearts.`
+                : `You need ${RESTART_COST} coins to restart. Watch a short ad to restart for free!`}
+            </p>
+
+            <button
+              onClick={handleConfirmRestart}
+              className={`w-full min-h-[52px] rounded-full font-display font-extrabold text-base flex items-center justify-center gap-2 mb-2.5 active:translate-y-[1px] transition-transform tabular-nums ${
+                hasFreeReset
+                  ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 border-b-[4px] border-emerald-800 text-white'
                   : canAffordRestart
-                  ? `Use ${RESTART_COST} coins to reset all arrows and refill 3 hearts.`
-                  : `You need ${RESTART_COST} coins to restart. Watch a short ad to restart for free!`}
-              </p>
+                  ? 'bg-gradient-to-b from-amber-400 to-orange-500 border-b-[4px] border-orange-700 text-white'
+                  : 'bg-gradient-to-b from-blue-500 to-blue-600 border-b-[4px] border-blue-800 text-white'
+              }`}
+            >
+              {hasFreeReset ? (
+                <span>Free Restart ({freeResets} left)</span>
+              ) : canAffordRestart ? (
+                <>
+                  <CoinIcon size={20} />
+                  <span>Restart ({RESTART_COST})</span>
+                </>
+              ) : (
+                <>
+                  <Play size={17} className="fill-white" />
+                  <span>Watch Ad to Restart</span>
+                </>
+              )}
+            </button>
 
-              <button
-                onClick={handleConfirmRestart}
-                className={`w-full min-h-[52px] rounded-full font-display font-extrabold text-base flex items-center justify-center gap-2 mb-2.5 active:translate-y-[1px] transition-all tabular-nums ${
-                  hasFreeReset
-                    ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 border-b-[4px] border-emerald-800 text-white shadow-md shadow-emerald-500/25'
-                    : canAffordRestart
-                    ? 'bg-gradient-to-b from-amber-400 to-orange-500 border-b-[4px] border-orange-700 text-white shadow-md shadow-amber-500/25'
-                    : 'bg-gradient-to-b from-blue-500 to-blue-600 border-b-[4px] border-blue-800 text-white shadow-md shadow-blue-600/25'
-                }`}
-              >
-                {hasFreeReset ? (
-                  <span>Free Restart ({freeResets} left)</span>
-                ) : canAffordRestart ? (
-                  <>
-                    <CoinIcon size={20} />
-                    <span>Restart ({RESTART_COST})</span>
-                  </>
-                ) : (
-                  <>
-                    <Play size={17} className="fill-white" />
-                    <span>Watch Ad to Restart</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                onClick={() => setShowRestartConfirm(false)}
-                className="w-full min-h-[44px] rounded-full bg-slate-100 text-slate-700 font-display font-bold text-sm"
-              >
-                Cancel
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            <button
+              onClick={() => setShowRestartConfirm(false)}
+              className="w-full min-h-[44px] rounded-full bg-slate-100 text-slate-700 font-display font-bold text-sm"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -71,6 +71,43 @@
     background-image: radial-gradient(rgba(148, 163, 184, 0.28) 1.25px, transparent 1.25px);
     background-size: 20px 20px;
   }
+
+  .gpu-layer {
+    transform: translateZ(0);
+    backface-visibility: hidden;
+  }
+}
+
+@keyframes arrowShakeX {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-4px); }
+  85% { transform: translateX(3px); }
+}
+
+.arrow-shake {
+  animation: arrowShakeX 0.24s ease-out;
+}
+
+@keyframes hintRingPulse {
+  0% { transform: scale(0.72); opacity: 0.75; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+
+.hint-ring-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hintRingPulse 1.05s ease-out infinite;
+}
+
+@keyframes hintFloatY {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-9px); }
+}
+
+.hint-float {
+  animation: hintFloatY 0.9s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

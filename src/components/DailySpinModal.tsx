@@ -131,19 +131,21 @@ export const DailySpinModal: React.FC<Props> = ({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
       onClick={() => !isSpinning && onClose()}
     >
       <motion.div
-        initial={{ scale: 0.9, y: 24, opacity: 0 }}
+        initial={{ scale: 0.92, y: 20, opacity: 0 }}
         animate={{ scale: 1, y: 0, opacity: 1 }}
-        exit={{ scale: 0.92, y: 18, opacity: 0 }}
-        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        exit={{ scale: 0.94, y: 14, opacity: 0 }}
+        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[360px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 flex flex-col items-center relative overflow-hidden bg-gradient-to-b from-[#17213B] via-[#0F172A] to-[#0B1221]"
+        className="w-full max-w-[360px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 flex flex-col items-center relative overflow-hidden"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 0%, rgba(251,191,36,0.22) 0%, rgba(23,33,59,1) 42%, rgba(11,18,33,1) 100%)',
+        }}
       >
-        {/* Ambient golden crown glow */}
-        <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-64 rounded-full bg-amber-400/20 blur-3xl" />
 
         {/* Header */}
         <div className="w-full flex items-start justify-between mb-4 relative z-10">
@@ -175,11 +177,17 @@ export const DailySpinModal: React.FC<Props> = ({
 
         {/* Premium Metallic Wheel Assembly */}
         <div className="relative w-[280px] h-[280px] my-1 flex items-center justify-center">
-          {/* Outer subtle golden halo */}
-          <div className="absolute inset-1 rounded-full bg-gradient-to-tr from-amber-500/35 via-yellow-200/15 to-amber-500/35 blur-md pointer-events-none" />
+          {/* Outer subtle golden halo (zero-cost radial gradient) */}
+          <div
+            className="absolute inset-0 rounded-full pointer-events-none"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(245,158,11,0.28) 58%, rgba(245,158,11,0) 74%)',
+            }}
+          />
 
-          {/* Gold Rim with Twinkling Lights */}
-          <div className="absolute inset-2 rounded-full bg-gradient-to-b from-[#FEF08A] via-[#D97706] to-[#78350F] shadow-[0_14px_34px_rgba(0,0,0,0.6),inset_0_2px_4px_rgba(255,255,255,0.7)] flex items-center justify-center">
+          {/* Gold Rim with Lights */}
+          <div className="absolute inset-2 rounded-full bg-gradient-to-b from-[#FEF08A] via-[#D97706] to-[#78350F] shadow-[0_12px_26px_rgba(0,0,0,0.55),inset_0_2px_4px_rgba(255,255,255,0.7)] flex items-center justify-center">
             <svg viewBox="0 0 280 280" className="absolute inset-0 w-full h-full pointer-events-none">
               {Array.from({ length: BULB_COUNT }).map((_, i) => {
                 const pos = polarToCartesian(140, 140, 129.5, (i * 360) / BULB_COUNT);
@@ -189,10 +197,9 @@ export const DailySpinModal: React.FC<Props> = ({
                     key={i}
                     cx={pos.x}
                     cy={pos.y}
-                    r={isSpinning ? 4.2 : 3.6}
+                    r={warm ? 4 : 3.4}
                     fill={warm ? '#FFFBEB' : '#FDE047'}
-                    opacity={isSpinning ? (i % 2 === 0 ? 1 : 0.6) : 0.95}
-                    className={isSpinning ? 'animate-pulse' : ''}
+                    opacity="0.95"
                   />
                 );
               })}
@@ -200,7 +207,7 @@ export const DailySpinModal: React.FC<Props> = ({
           </div>
 
           {/* Sculpted Gold Pointer Arrow at Top */}
-          <div className="absolute -top-1 left-1/2 -translate-x-1/2 z-30 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]">
+          <div className="absolute -top-1 left-1/2 -translate-x-1/2 z-30">
             <svg width="36" height="40" viewBox="0 0 36 40">
               <defs>
                 <linearGradient id={`ptr_${uid}`} x1="0" y1="0" x2="0" y2="1">
@@ -222,10 +229,11 @@ export const DailySpinModal: React.FC<Props> = ({
 
           {/* Rotating Jewel-Tone Wheel */}
           <div
-            className="relative z-10 w-[238px] h-[238px] rounded-full overflow-hidden border-[3px] border-[#FEF08A]/90 shadow-inner bg-slate-900"
+            className="relative z-10 w-[238px] h-[238px] rounded-full overflow-hidden border-[3px] border-[#FEF08A]/90 bg-slate-900 gpu-layer"
             style={{
               transform: `rotate(${rotation}deg)`,
               transition: isSpinning ? 'transform 3.85s cubic-bezier(0.12, 0.88, 0.14, 1)' : 'none',
+              willChange: isSpinning ? 'transform' : 'auto',
             }}
           >
             <svg viewBox="0 0 240 240" className="w-full h-full">

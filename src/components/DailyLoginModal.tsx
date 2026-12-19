@@ -57,19 +57,21 @@ export const DailyLoginModal: React.FC<Props> = ({ dailyLogin, onClaim, onClose 
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <motion.div
-        initial={{ scale: 0.9, y: 24, opacity: 0 }}
+        initial={{ scale: 0.92, y: 20, opacity: 0 }}
         animate={{ scale: 1, y: 0, opacity: 1 }}
-        exit={{ scale: 0.92, y: 18, opacity: 0 }}
-        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        exit={{ scale: 0.94, y: 14, opacity: 0 }}
+        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[380px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 relative overflow-hidden bg-gradient-to-b from-[#17213B] via-[#0F172A] to-[#0B1221]"
+        className="w-full max-w-[380px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 relative overflow-hidden"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 0%, rgba(251,191,36,0.22) 0%, rgba(23,33,59,1) 42%, rgba(11,18,33,1) 100%)',
+        }}
       >
-        {/* Ambient golden crown glow */}
-        <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-64 rounded-full bg-amber-400/20 blur-3xl" />
 
         {/* Header */}
         <div className="flex items-start justify-between mb-5 relative z-10">

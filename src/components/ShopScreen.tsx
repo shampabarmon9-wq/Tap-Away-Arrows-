@@ -17,7 +17,7 @@ const HINT_PACKS = [
   { id: 'hint_5', hints: 5, price: 150, label: 'Pro Pack (5)', sub: 'For Hard & Master levels', accent: 'bg-violet-50 text-violet-600' },
 ];
 
-const SnakePreviewSvg: React.FC<{ item: ArrowColorItem; large?: boolean }> = ({ item, large = false }) => {
+const SnakePreviewSvg: React.FC<{ item: ArrowColorItem; large?: boolean }> = React.memo(({ item, large = false }) => {
   const uid = React.useId().replace(/:/g, '');
   const gradId = `shopArrow_${uid}`;
   const paint = item.isGradient ? `url(#${gradId})` : item.accentHex;
@@ -98,7 +98,7 @@ const SnakePreviewSvg: React.FC<{ item: ArrowColorItem; large?: boolean }> = ({ 
       )}
     </svg>
   );
-};
+});
 
 interface Props {
   save: SaveData;
@@ -164,7 +164,7 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
       className="flex-1 flex flex-col bg-gradient-to-b from-[#F8FAFF] to-[#EDF2FA] h-full overflow-hidden"
     >
       {/* Header */}
-      <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/80 pt-safe pb-3 px-safe shrink-0 shadow-sm">
+      <header className="bg-white border-b border-slate-200/80 pt-safe pb-3 px-safe shrink-0 shadow-sm">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
