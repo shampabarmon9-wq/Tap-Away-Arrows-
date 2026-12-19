@@ -22,11 +22,10 @@ interface Props {
 }
 
 const S = 50; // Cell size in SVG units
-const CORNER_R = 21; // Generous curve radius for smooth snake-like bends
-const ESCAPE_DURATION_MS = 740;
+const CORNER_R = 18; // Smooth curve radius that hugs grid corners tightly
+const ESCAPE_DURATION_MS = 640;
 const TAP_MAX_MOVE_PX = 14;
-const HIT_RADIUS_SVG = 38; // Forgiving hit radius around every arrow body/head
-const ESCAPE_EASE = 'cubic-bezier(0.24, 0.06, 0.22, 1)';
+const HIT_RADIUS_SVG = 36; // Forgiving hit radius around every dense arrow body/head
 
 function roundedRectPath(x: number, y: number, w: number, h: number, r: number): string {
   const x2 = x + w;
@@ -92,7 +91,7 @@ function buildSmoothArrowPath(
   headAnchorY: number
 ): { d: string; bodyLength: number } {
   if (arrow.cells.length === 1) {
-    const tailOffset = 28;
+    const tailOffset = 22;
     let sx = headAnchorX;
     let sy = headAnchorY;
     if (arrow.direction === 'UP') sy += tailOffset;
@@ -157,81 +156,111 @@ function buildSmoothArrowPath(
 }
 
 function getArrowHeadPoints(dir: Direction, cx: number, cy: number): string {
-  const tip = 19;
-  const back = 12;
-  const width = 16.5;
+  const tip = 21;
+  const back = 13;
+  const width = 18.5;
+  const notch = 6.5;
   if (dir === 'UP')
-    return `${cx},${cy - tip} ${cx - width},${cy + back} ${cx},${cy + back - 6} ${cx + width},${cy + back}`;
+    return `${cx},${cy - tip} ${cx - width},${cy + back} ${cx},${cy + back - notch} ${cx + width},${cy + back}`;
   if (dir === 'DOWN')
-    return `${cx},${cy + tip} ${cx - width},${cy - back} ${cx},${cy - back + 6} ${cx + width},${cy - back}`;
+    return `${cx},${cy + tip} ${cx - width},${cy - back} ${cx},${cy - back + notch} ${cx + width},${cy - back}`;
   if (dir === 'LEFT')
-    return `${cx - tip},${cy} ${cx + back},${cy - width} ${cx + back - 6},${cy} ${cx + back},${cy + width}`;
-  return `${cx + tip},${cy} ${cx - back},${cy - width} ${cx - back + 6},${cy} ${cx - back},${cy + width}`;
+    return `${cx - tip},${cy} ${cx + back},${cy - width} ${cx + back - notch},${cy} ${cx + back},${cy + width}`;
+  return `${cx + tip},${cy} ${cx - back},${cy - width} ${cx - back + notch},${cy} ${cx - back},${cy + width}`;
 }
 
-// Pure GPU-composited escaping arrow (zero stroke-dashoffset CPU re-rasterization!)
+// Snake-uncoiling escaping arrow: tail bends flow forward and straighten out behind the head
+// Driven directly on SVG DOM refs in a single RAF loop (zero React re-renders per frame)
 const EscapingArrowOverlay: React.FC<{
   d: string;
+  bodyLength: number;
+  headAnchorX: number;
+  headAnchorY: number;
   headPoints: string;
   strokeWidth: number;
   dx: number;
   dy: number;
-}> = ({ d, headPoints, strokeWidth, dx, dy }) => {
-  const [launched, setLaunched] = useState(false);
+  escapeDist: number;
+}> = ({ d, bodyLength, headAnchorX, headAnchorY, headPoints, strokeWidth, dx, dy, escapeDist }) => {
+  const pathRef = useRef<SVGPathElement | null>(null);
+  const headRef = useRef<SVGPolygonElement | null>(null);
 
   useEffect(() => {
-    let inner = 0;
-    const outer = window.requestAnimationFrame(() => {
-      inner = window.requestAnimationFrame(() => setLaunched(true));
-    });
-    return () => {
-      window.cancelAnimationFrame(outer);
-      if (inner) window.cancelAnimationFrame(inner);
+    const start = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / ESCAPE_DURATION_MS);
+      // Continuous smooth ease-in-out so the bent snake uncoils and straightens smoothly without any jump
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const travel = eased * escapeDist;
+
+      if (pathRef.current) {
+        pathRef.current.style.strokeDashoffset = `${-travel}`;
+      }
+      if (headRef.current) {
+        headRef.current.style.transform = `translate3d(${(dx * eased).toFixed(1)}px, ${(dy * eased).toFixed(1)}px, 0)`;
+      }
+
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
     };
-  }, []);
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [dx, dy, escapeDist]);
+
+  const fullPath = `${d} L ${headAnchorX + dx} ${headAnchorY + dy}`;
 
   return (
-    <g
-      style={{
-        transform: launched ? `translate3d(${dx}px, ${dy}px, 0)` : 'translate3d(0px, 0px, 0)',
-        opacity: launched ? 0 : 1,
-        transition: `transform ${ESCAPE_DURATION_MS}ms ${ESCAPE_EASE}, opacity 240ms ease-in ${ESCAPE_DURATION_MS - 260}ms`,
-        willChange: 'transform, opacity',
-      }}
-    >
+    <g>
       <path
-        d={d}
+        ref={pathRef}
+        d={fullPath}
         stroke="#2563EB"
         strokeWidth={strokeWidth}
         strokeLinecap="round"
         strokeLinejoin="round"
         fill="none"
+        strokeDasharray={`${Math.max(bodyLength, 0.1)} ${escapeDist + 2400}`}
+        style={{ strokeDashoffset: 0 }}
       />
       <polygon
+        ref={headRef}
         points={headPoints}
         fill="#2563EB"
         stroke="#2563EB"
         strokeWidth="3"
         strokeLinejoin="round"
+        style={{ transform: 'translate3d(0px, 0px, 0)' }}
       />
     </g>
   );
 };
 
-// Pure SVG pulsing hint indicator (zero <foreignObject>, zero CSS blur filter!)
+// Pure SVG pointing hand hint marker (zero <foreignObject>, zero CSS blur filter!)
 const HintMarkerSvg: React.FC<{ x: number; y: number }> = React.memo(({ x, y }) => (
   <g transform={`translate(${x}, ${y})`}>
-    <circle r="28" fill="#F59E0B" className="hint-ring-pulse" />
-    <circle r="16" fill="#FDE68A" fillOpacity="0.6" stroke="#F59E0B" strokeWidth="3" />
-    <g className="hint-float" transform="translate(-14, -44)">
-      <path
-        d="M14 4 L26 24 H18 V36 H10 V24 H2 Z"
-        fill="#FFFFFF"
-        stroke="#0F172A"
-        strokeWidth="3"
-        strokeLinejoin="round"
-        transform="rotate(180 14 20)"
-      />
+    <circle r="30" fill="#F59E0B" className="hint-ring-pulse" />
+    <circle r="14" fill="#FEF08A" fillOpacity="0.72" stroke="#F59E0B" strokeWidth="3" />
+    <g className="hint-float">
+      <g transform="translate(-28, -5) scale(2.55)">
+        <path
+          d="M11 2a2 2 0 0 0-2 2v6.6L7.6 9.3a2.05 2.05 0 0 0-2.9 2.9l5.5 6.3a5.2 5.2 0 0 0 3.9 1.8H16a5.8 5.8 0 0 0 5.8-5.8V10a1.9 1.9 0 0 0-3.8 0V9a1.9 1.9 0 0 0-3.8 0V8.1a1.9 1.9 0 0 0-1.2-1.76V4a2 2 0 0 0-2-2Z"
+          fill="#FFFFFF"
+          stroke="#0F172A"
+          strokeWidth="1.55"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M13 8.8V12.8M16.8 9.8V12.8"
+          stroke="#0F172A"
+          strokeWidth="1.15"
+          strokeLinecap="round"
+        />
+      </g>
     </g>
   </g>
 ));
@@ -258,7 +287,7 @@ const ArrowItem = React.memo(
         headAnchorX: anchor.x,
         headAnchorY: anchor.y,
         headPoints,
-        strokeWidth: arrow.cells.length === 1 ? 11 : 10,
+        strokeWidth: arrow.cells.length === 1 ? 18 : 17,
       };
     }, [arrow]);
 
@@ -273,10 +302,14 @@ const ArrowItem = React.memo(
       return (
         <EscapingArrowOverlay
           d={geom.d}
+          bodyLength={geom.bodyLength}
+          headAnchorX={geom.headAnchorX}
+          headAnchorY={geom.headAnchorY}
           headPoints={geom.headPoints}
           strokeWidth={geom.strokeWidth}
           dx={dx}
           dy={dy}
+          escapeDist={escapeDist}
         />
       );
     }
@@ -367,7 +400,7 @@ export const ArrowBoard: React.FC<Props> = ({
 
   const boardW = levelData.width * S;
   const boardH = levelData.height * S;
-  const escapeDist = Math.max(boardW, boardH) * 0.95 + 260;
+  const escapeDist = Math.max(boardW, boardH) * 1.15 + 320;
   const hasFreeReset = freeResets > 0;
   const canAffordRestart = coins >= RESTART_COST;
 
@@ -681,12 +714,13 @@ export const ArrowBoard: React.FC<Props> = ({
       }
 
       if (!blocked) {
+        const fullBeamDist = Math.max(boardW, boardH) * 4 + 3200;
         let ex = sx;
         let ey = sy;
-        if (arrow.direction === 'UP') ey = -34;
-        if (arrow.direction === 'DOWN') ey = boardH + 34;
-        if (arrow.direction === 'LEFT') ex = -34;
-        if (arrow.direction === 'RIGHT') ex = boardW + 34;
+        if (arrow.direction === 'UP') ey = sy - fullBeamDist;
+        if (arrow.direction === 'DOWN') ey = sy + fullBeamDist;
+        if (arrow.direction === 'LEFT') ex = sx - fullBeamDist;
+        if (arrow.direction === 'RIGHT') ex = sx + fullBeamDist;
 
         elements.push(
           <g key={`ray_${arrow.id}`}>
@@ -696,12 +730,21 @@ export const ArrowBoard: React.FC<Props> = ({
               x2={ex}
               y2={ey}
               stroke="#10B981"
-              strokeWidth="6"
-              strokeDasharray="12 10"
+              strokeWidth="10"
               strokeLinecap="round"
-              opacity="0.88"
+              opacity="0.24"
             />
-            <circle cx={ex} cy={ey} r="7.5" fill="#10B981" stroke="#FFFFFF" strokeWidth="2.5" />
+            <line
+              x1={sx}
+              y1={sy}
+              x2={ex}
+              y2={ey}
+              stroke="#059669"
+              strokeWidth="4.5"
+              strokeLinecap="round"
+              opacity="0.95"
+            />
+            <circle cx={sx} cy={sy} r="6.5" fill="#10B981" stroke="#FFFFFF" strokeWidth="2.2" />
           </g>
         );
       } else {

@@ -55,8 +55,18 @@ export default function App() {
 
     const timer = window.setTimeout(() => {
       setScreen('home');
-    }, 750);
-    return () => window.clearTimeout(timer);
+    }, 600);
+
+    const warmAudio = () => {
+      audio.unlock();
+      window.removeEventListener('pointerdown', warmAudio);
+    };
+    window.addEventListener('pointerdown', warmAudio, { passive: true });
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', warmAudio);
+    };
   }, []);
 
   useEffect(() => {
@@ -384,17 +394,17 @@ export default function App() {
 
         {/* HOME SCREEN */}
         {screen === 'home' && (
-          <div className="flex-1 flex flex-col h-full overflow-hidden bg-gradient-to-b from-[#F8FAFF] via-[#F1F5FC] to-[#E9F0FA] screen-enter">
+          <div className="flex-1 flex flex-col h-full overflow-hidden bg-gradient-to-b from-[#F8FAFF] via-[#F1F5FC] to-[#E9F0FA]">
             {/* Top Bar: Settings left | Daily Login, Lucky Spin & Coin pill right */}
             <header className="pt-safe pb-2 px-safe shrink-0">
               <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
                 <button
                   onClick={() => {
-                    audio.playTap();
                     setScreen('settings');
+                    audio.playTap();
                   }}
                   aria-label="Settings"
-                  className="w-11 h-11 rounded-full bg-white border border-slate-200/90 border-b-[3px] border-b-slate-300 shadow-sm text-slate-700 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-all"
+                  className="w-11 h-11 rounded-full bg-white border border-slate-200/90 border-b-[3px] border-b-slate-300 shadow-sm text-slate-700 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
                 >
                   <Settings size={20} />
                 </button>
@@ -403,12 +413,12 @@ export default function App() {
                   {/* Daily Login Icon Button */}
                   <button
                     onClick={() => {
-                      audio.playTap();
                       setShowDailyLogin(true);
+                      audio.playTap();
                     }}
                     aria-label="Daily Login"
                     title="Daily Login"
-                    className="relative w-11 h-11 rounded-full bg-white border border-blue-200/90 border-b-[3px] border-b-blue-300 shadow-sm text-blue-600 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-all"
+                    className="relative w-11 h-11 rounded-full bg-white border border-blue-200/90 border-b-[3px] border-b-blue-300 shadow-sm text-blue-600 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
                   >
                     <Calendar size={20} />
                     {!loginStatus.claimedToday && (
@@ -419,12 +429,12 @@ export default function App() {
                   {/* Lucky Spin Side Icon Button */}
                   <button
                     onClick={() => {
-                      audio.playTap();
                       setShowDailySpin(true);
+                      audio.playTap();
                     }}
                     aria-label="Lucky Spin"
                     title="Lucky Spin"
-                    className="relative w-11 h-11 rounded-full bg-white border border-amber-200 border-b-[3px] border-b-amber-300 shadow-sm flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-all"
+                    className="relative w-11 h-11 rounded-full bg-white border border-amber-200 border-b-[3px] border-b-amber-300 shadow-sm flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
                   >
                     <svg viewBox="0 0 36 36" className="w-7 h-7" aria-hidden="true">
                       <circle cx="18" cy="18" r="15" fill="#1E293B" />
@@ -535,8 +545,8 @@ export default function App() {
 
                 <button
                   onClick={() => {
-                    audio.playTap();
                     setScreen('shop');
+                    audio.playTap();
                   }}
                   className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-b-[5px] border-slate-950 text-white font-display text-xl font-extrabold shadow-[0_10px_20px_rgba(15,23,42,0.3),inset_0_2px_1px_rgba(255,255,255,0.22)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
@@ -561,7 +571,7 @@ export default function App() {
 
         {/* SETTINGS SCREEN */}
         {screen === 'settings' && (
-          <div className="flex-1 flex flex-col bg-[#F3F6FB] h-full overflow-y-auto screen-enter">
+          <div className="flex-1 flex flex-col bg-[#F3F6FB] h-full overflow-y-auto">
             <header className="bg-white border-b border-slate-200/80 pt-safe pb-4 px-safe shrink-0">
               <div className="max-w-lg mx-auto flex items-center gap-3">
                 <button
@@ -681,7 +691,7 @@ export default function App() {
 
         {/* GAMEPLAY */}
         {screen === 'gameplay' && currentLevelData && (
-          <div className="flex-1 flex flex-col bg-[#F3F6FB] absolute inset-0 screen-enter">
+          <div className="flex-1 flex flex-col bg-[#F3F6FB] absolute inset-0">
             {/* Compact Top Bar */}
             <header className="pt-safe pb-2 px-safe shrink-0">
               <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">

@@ -622,7 +622,7 @@ export function getLevelMeta(
     return {
       shape: SHAPES[dayIndex],
       difficulty: 'Hard',
-      targetDim: 27,
+      targetDim: 29,
       rewardCoins: 80,
     };
   }
@@ -630,19 +630,19 @@ export function getLevelMeta(
   const shape = SHAPES[(levelIndex - 1) % SHAPES.length];
 
   if (levelIndex <= 2) {
-    return { shape, difficulty: 'Easy', targetDim: 18 + (levelIndex - 1), rewardCoins: 15 };
+    return { shape, difficulty: 'Easy', targetDim: 20 + (levelIndex - 1), rewardCoins: 15 };
   }
   if (levelIndex <= 5) {
-    return { shape, difficulty: 'Medium', targetDim: 21 + (levelIndex - 3), rewardCoins: 25 };
+    return { shape, difficulty: 'Medium', targetDim: 23 + (levelIndex - 3), rewardCoins: 25 };
   }
   if (levelIndex <= 9) {
-    return { shape, difficulty: 'Hard', targetDim: 24 + (levelIndex - 6), rewardCoins: 35 };
+    return { shape, difficulty: 'Hard', targetDim: 26 + (levelIndex - 6), rewardCoins: 35 };
   }
   if (levelIndex <= 14) {
-    return { shape, difficulty: 'Expert', targetDim: 28 + Math.floor((levelIndex - 10) * 1.0), rewardCoins: 50 };
+    return { shape, difficulty: 'Expert', targetDim: 30 + (levelIndex - 10), rewardCoins: 50 };
   }
   // Master scales smoothly upward toward dense zoomable mega-shapes (capped at 42 for silky mobile SVG perf)
-  const targetDim = Math.min(42, 33 + Math.floor((levelIndex - 15) * 0.75));
+  const targetDim = Math.min(42, 35 + Math.floor((levelIndex - 15) * 0.7));
   return { shape, difficulty: 'Master', targetDim, rewardCoins: 70 + Math.min(60, Math.max(0, levelIndex - 15) * 2) };
 }
 
@@ -736,17 +736,22 @@ function generateAttempt(
     const cells: Point[] = [{ x: start.x, y: start.y }];
 
     const r = random();
-    const prefersSnakeTurn = random() < 0.76;
+    const prefersSnakeTurn = random() < 0.72;
     let targetLen: number;
 
+    // Rich balanced mix of short (3-5), medium (6-10), and long (11-24) snake arrows
     if (difficulty === 'Easy') {
-      targetLen = r < 0.3 ? 4 + Math.floor(random() * 4) : 7 + Math.floor(random() * 9);
+      targetLen =
+        r < 0.25 ? 3 + Math.floor(random() * 3) : r < 0.65 ? 6 + Math.floor(random() * 5) : 11 + Math.floor(random() * 6);
     } else if (difficulty === 'Medium') {
-      targetLen = r < 0.25 ? 4 + Math.floor(random() * 4) : 8 + Math.floor(random() * 12);
+      targetLen =
+        r < 0.22 ? 3 + Math.floor(random() * 3) : r < 0.6 ? 6 + Math.floor(random() * 5) : 11 + Math.floor(random() * 8);
     } else if (difficulty === 'Hard') {
-      targetLen = r < 0.2 ? 5 + Math.floor(random() * 4) : 9 + Math.floor(random() * 16);
+      targetLen =
+        r < 0.2 ? 4 + Math.floor(random() * 2) : r < 0.56 ? 6 + Math.floor(random() * 5) : 11 + Math.floor(random() * 11);
     } else {
-      targetLen = r < 0.15 ? 5 + Math.floor(random() * 5) : 10 + Math.floor(random() * 20);
+      targetLen =
+        r < 0.18 ? 4 + Math.floor(random() * 2) : r < 0.5 ? 6 + Math.floor(random() * 5) : 11 + Math.floor(random() * 14);
     }
 
     let currentLen = 1;
@@ -805,15 +810,47 @@ function generateAttempt(
 
       const scoreNeighbor = (pt: Point) => {
         const open = countOpen(pt.x, pt.y);
+        // Strongly avoid stepping in a way that leaves an adjacent cell completely isolated (0 open neighbors)
+        let createsOrphan = 0;
+        for (const [dx, dy] of offsets) {
+          const nx = pt.x + dx;
+          const ny = pt.y + dy;
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height || !remaining[ny * width + nx]) continue;
+          let occupied = false;
+          for (let i = 0; i < cells.length; i++) {
+            if (cells[i].x === nx && cells[i].y === ny) {
+              occupied = true;
+              break;
+            }
+          }
+          if (occupied) continue;
+          // Count open neighbors of (nx, ny) excluding pt itself
+          let nOpen = 0;
+          for (const [ox, oy] of offsets) {
+            const tx = nx + ox;
+            const ty = ny + oy;
+            if (tx === pt.x && ty === pt.y) continue;
+            if (tx < 0 || tx >= width || ty < 0 || ty >= height || !remaining[ty * width + tx]) continue;
+            let occ2 = false;
+            for (let i = 0; i < cells.length; i++) {
+              if (cells[i].x === tx && cells[i].y === ty) {
+                occ2 = true;
+                break;
+              }
+            }
+            if (!occ2) nOpen++;
+          }
+          if (nOpen === 0) createsOrphan += 3.5;
+        }
         let turnBonus = 0;
         if (cells.length >= 2 && prefersSnakeTurn) {
           const neck = cells[1];
           const prevDx = tail.x - neck.x;
           const prevDy = tail.y - neck.y;
           const isTurn = pt.x - tail.x !== prevDx || pt.y - tail.y !== prevDy;
-          turnBonus = isTurn ? -0.65 : 0;
+          turnBonus = isTurn ? -0.55 : 0;
         }
-        return open + turnBonus;
+        return open + createsOrphan + turnBonus;
       };
 
       validNeighbors.sort((a, b) => scoreNeighbor(a) - scoreNeighbor(b));
@@ -880,11 +917,22 @@ function isBoardSolvable(arrows: Arrow[], width: number, height: number): boolea
   return true;
 }
 
+function getDirBetween(from: Point, to: Point): Direction | null {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (dx === 1 && dy === 0) return 'RIGHT';
+  if (dx === -1 && dy === 0) return 'LEFT';
+  if (dx === 0 && dy === 1) return 'DOWN';
+  if (dx === 0 && dy === -1) return 'UP';
+  return null;
+}
+
 function reduceTinyArrows(arrows: Arrow[], width: number, height: number): Arrow[] {
   let list = arrows.map((a) => ({ ...a, cells: [...a.cells] }));
   let changed = true;
-  let maxPasses = list.length > 90 ? 12 : 40;
+  let maxPasses = list.length > 120 ? 35 : 65;
 
+  // Pass 1: absorb 1-cell arrows into adjacent arrow tails (preserving solvability)
   while (changed && maxPasses-- > 0) {
     changed = false;
     for (let i = 0; i < list.length; i++) {
@@ -892,12 +940,19 @@ function reduceTinyArrows(arrows: Arrow[], width: number, height: number): Arrow
       if (tiny.cells.length !== 1) continue;
       const cell = tiny.cells[0];
 
+      // Prefer attaching to shorter/medium neighbors first so arrows stay balanced instead of giant
+      const candidateTargets: number[] = [];
       for (let j = 0; j < list.length; j++) {
         if (i === j) continue;
-        const target = list[j];
-        const tail = target.cells[0];
-        if (Math.abs(tail.x - cell.x) + Math.abs(tail.y - cell.y) !== 1) continue;
+        const tail = list[j].cells[0];
+        if (Math.abs(tail.x - cell.x) + Math.abs(tail.y - cell.y) === 1) {
+          candidateTargets.push(j);
+        }
+      }
+      candidateTargets.sort((a, b) => list[a].cells.length - list[b].cells.length);
 
+      for (const j of candidateTargets) {
+        const target = list[j];
         let touchesOther = false;
         for (let k = 1; k < target.cells.length; k++) {
           const dist = Math.abs(target.cells[k].x - cell.x) + Math.abs(target.cells[k].y - cell.y);
@@ -908,7 +963,17 @@ function reduceTinyArrows(arrows: Arrow[], width: number, height: number): Arrow
         }
         if (touchesOther) continue;
 
-        const candidateTarget: Arrow = { ...target, cells: [cell, ...target.cells] };
+        // If merging two 1-cell arrows, ensure direction points away from the new tail
+        const newDir =
+          target.cells.length === 1
+            ? getDirBetween(cell, target.cells[0]) ?? target.direction
+            : target.direction;
+
+        const candidateTarget: Arrow = {
+          ...target,
+          direction: newDir,
+          cells: [cell, ...target.cells],
+        };
         const candidateList = list.filter((_, idx) => idx !== i).map((a) => (a.id === target.id ? candidateTarget : a));
 
         if (isBoardSolvable(candidateList, width, height)) {
@@ -921,6 +986,83 @@ function reduceTinyArrows(arrows: Arrow[], width: number, height: number): Arrow
     }
   }
 
+  // Pass 2: merge remaining pairs of adjacent 1-cell arrows into crisp 2-cell short arrows
+  changed = true;
+  let pairPasses = 25;
+  while (changed && pairPasses-- > 0) {
+    changed = false;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (a.cells.length !== 1) continue;
+      const ca = a.cells[0];
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        if (b.cells.length !== 1) continue;
+        const cb = b.cells[0];
+        if (Math.abs(ca.x - cb.x) + Math.abs(ca.y - cb.y) !== 1) continue;
+
+        // Try either orientation (ca -> cb or cb -> ca)
+        const dAB = getDirBetween(ca, cb);
+        const dBA = getDirBetween(cb, ca);
+        const attempts: Array<Arrow> = [];
+        if (dAB) attempts.push({ id: a.id, cells: [ca, cb], direction: dAB });
+        if (dBA) attempts.push({ id: b.id, cells: [cb, ca], direction: dBA });
+
+        for (const merged of attempts) {
+          const candidateList = list.filter((_, idx) => idx !== i && idx !== j);
+          candidateList.push(merged);
+          if (isBoardSolvable(candidateList, width, height)) {
+            list = candidateList;
+            changed = true;
+            break;
+          }
+        }
+        if (changed) break;
+      }
+      if (changed) break;
+    }
+  }
+
+  return list;
+}
+
+function fillRemainingMaskGaps(
+  mask: boolean[][],
+  arrows: Arrow[],
+  width: number,
+  height: number,
+  levelIndex: number
+): Arrow[] {
+  const occupied = new Uint8Array(width * height);
+  for (const a of arrows) {
+    for (const c of a.cells) occupied[c.y * width + c.x] = 1;
+  }
+
+  const missing: Point[] = [];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (mask[y][x] && occupied[y * width + x] === 0) missing.push({ x, y });
+    }
+  }
+  if (missing.length === 0) return arrows;
+
+  const list = [...arrows];
+  const dirs: Direction[] = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
+  for (const pt of missing) {
+    for (const d of dirs) {
+      const candidate: Arrow = {
+        id: `arr_${levelIndex}_fill_${pt.x}_${pt.y}`,
+        cells: [pt],
+        direction: d,
+      };
+      const next = [...list, candidate];
+      if (isBoardSolvable(next, width, height)) {
+        list.push(candidate);
+        occupied[pt.y * width + pt.x] = 1;
+        break;
+      }
+    }
+  }
   return list;
 }
 
@@ -949,25 +1091,35 @@ export function generateLevel(levelIndex: number, isDaily: boolean = false): Lev
 
   let bestArrows: Arrow[] = [];
   let bestScore = Infinity;
-  // Adaptive attempt count keeps huge Level 25+ boards crisp and fast to generate
-  const attempts = targetCount > 480 ? 3 : targetCount > 300 ? 5 : 9;
+  // Adaptive attempt count picks the cleanest, most tightly packed layout while staying fast on mobile
+  const attempts = targetCount > 520 ? 5 : targetCount > 300 ? 7 : 12;
 
   for (let i = 0; i < attempts; i++) {
     const raw = generateAttempt(mask, width, height, difficulty, levelIndex, baseSeed + i * 733);
-    const candidate = reduceTinyArrows(raw, width, height);
+    const filled = fillRemainingMaskGaps(mask, raw, width, height, levelIndex);
+    const candidate = reduceTinyArrows(filled, width, height);
     const tinyCount = candidate.filter((a) => a.cells.length === 1).length;
     const shortCount = candidate.filter((a) => a.cells.length === 2).length;
+    const medCount = candidate.filter((a) => a.cells.length >= 6 && a.cells.length <= 10).length;
+    const longCount = candidate.filter((a) => a.cells.length >= 11).length;
     const totalPlaced = candidate.reduce((acc, a) => acc + a.cells.length, 0);
     const missingCells = targetCount - totalPlaced;
     const avgLen = candidate.length > 0 ? totalPlaced / candidate.length : 0;
     const dirCount = new Set(candidate.map((a) => a.direction)).size;
 
-    const score = missingCells * 1000 + tinyCount * 220 + shortCount * 25 - avgLen * 12 - dirCount * 15;
+    const score =
+      missingCells * 1000 +
+      tinyCount * 260 +
+      shortCount * 22 -
+      medCount * 8 -
+      longCount * 10 -
+      avgLen * 10 -
+      dirCount * 15;
     if (score < bestScore) {
       bestScore = score;
       bestArrows = candidate;
     }
-    if (missingCells === 0 && tinyCount <= 1 && shortCount <= 2) {
+    if (missingCells === 0 && tinyCount === 0 && shortCount <= 2) {
       break;
     }
   }

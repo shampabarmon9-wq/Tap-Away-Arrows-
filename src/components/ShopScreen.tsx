@@ -17,8 +17,7 @@ const HINT_PACKS = [
 ];
 
 const SnakePreviewSvg: React.FC<{ item: ArrowColorItem; large?: boolean }> = React.memo(({ item, large = false }) => {
-  const uid = React.useId().replace(/:/g, '');
-  const gradId = `shopArrow_${uid}`;
+  const gradId = `shopGrad_${item.id}_${large ? 'lg' : 'sm'}`;
   const paint = item.isGradient ? `url(#${gradId})` : item.accentHex;
   const isWhite = item.id.toUpperCase() === '#FFFFFF';
 
@@ -154,7 +153,7 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-gradient-to-b from-[#F8FAFF] to-[#EDF2FA] h-full overflow-hidden screen-enter">
+    <div className="flex-1 flex flex-col bg-[#F3F6FB] h-full overflow-hidden">
       {/* Header */}
       <header className="bg-white border-b border-slate-200/80 pt-safe pb-3 px-safe shrink-0 shadow-sm">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">

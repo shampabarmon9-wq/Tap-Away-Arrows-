@@ -56,16 +56,12 @@ export const DailyLoginModal: React.FC<Props> = ({ dailyLogin, onClaim, onClose 
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4 backdrop-fade"
+      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[380px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 relative overflow-hidden bg-[#0F172A] modal-pop"
-        style={{
-          backgroundImage:
-            'radial-gradient(circle at 50% 0%, rgba(251,191,36,0.2) 0%, rgba(15,23,42,0) 58%)',
-        }}
+        className="w-full max-w-[380px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 relative bg-[#0F172A]"
       >
         {/* Header */}
         <div className="flex items-start justify-between mb-5 relative z-10">

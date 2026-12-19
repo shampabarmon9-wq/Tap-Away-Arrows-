@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Lightbulb, Play, RotateCw, Sparkles, X } from 'lucide-react';
 import { audio } from '../lib/Audio';
 import { CoinIcon } from './CoinIcon';
@@ -159,6 +159,14 @@ export const DailySpinModal: React.FC<Props> = ({
   const [wonPrize, setWonPrize] = useState<SpinPrize | null>(null);
   const tickTimerRef = useRef<number | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (tickTimerRef.current !== null) {
+        window.cancelAnimationFrame(tickTimerRef.current);
+      }
+    };
+  }, []);
+
   const performSpin = (isExtra: boolean) => {
     if (isSpinning) return;
     audio.unlock();
@@ -176,27 +184,35 @@ export const DailySpinModal: React.FC<Props> = ({
     const fullSpins = 5 * 360;
     const nextRotation = rotation + fullSpins + deltaMod;
 
+    const startAngle = rotation;
+    const targetDelta = nextRotation - rotation;
+    const durationMs = 3600;
+    const startTime = performance.now();
+    let lastSliceCrossed = Math.floor(startAngle / SLICE_ANGLE);
+
     setRotation(nextRotation);
 
-    let tickCount = 0;
-    const scheduleTick = () => {
-      if (tickCount > 24) return;
-      audio.playTick();
-      tickCount++;
-      const delay = 60 + tickCount * tickCount * 1.1;
-      tickTimerRef.current = window.setTimeout(scheduleTick, delay);
-    };
-    scheduleTick();
-
-    window.setTimeout(() => {
-      if (tickTimerRef.current) {
-        window.clearTimeout(tickTimerRef.current);
+    // Sync tick sound precisely to each 45-degree wedge crossing the top gold pointer
+    const easeOutQuart = (x: number) => 1 - Math.pow(1 - x, 3.6);
+    const tickLoop = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      const currentAngle = startAngle + targetDelta * easeOutQuart(progress);
+      const currentSlice = Math.floor(currentAngle / SLICE_ANGLE);
+      if (currentSlice > lastSliceCrossed) {
+        lastSliceCrossed = currentSlice;
+        audio.playTick();
       }
-      setIsSpinning(false);
-      setWonPrize(prize);
-      audio.playCoin();
-      onWinPrize(prize, isExtra);
-    }, 3650);
+      if (progress < 1) {
+        tickTimerRef.current = window.requestAnimationFrame(tickLoop);
+      } else {
+        tickTimerRef.current = null;
+        setIsSpinning(false);
+        setWonPrize(prize);
+        audio.playCoin();
+        onWinPrize(prize, isExtra);
+      }
+    };
+    tickTimerRef.current = window.requestAnimationFrame(tickLoop);
   };
 
   const handleSpinClick = () => {
@@ -211,16 +227,12 @@ export const DailySpinModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4 backdrop-fade"
+      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
       onClick={() => !isSpinning && onClose()}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[360px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 flex flex-col items-center relative overflow-hidden bg-[#0F172A] modal-pop"
-        style={{
-          backgroundImage:
-            'radial-gradient(circle at 50% 0%, rgba(251,191,36,0.2) 0%, rgba(15,23,42,0) 58%)',
-        }}
+        className="w-full max-w-[360px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 flex flex-col items-center relative bg-[#0F172A]"
       >
         {/* Header */}
         <div className="w-full flex items-start justify-between mb-4 relative z-10">
@@ -275,7 +287,7 @@ export const DailySpinModal: React.FC<Props> = ({
             className="relative z-10 w-[238px] h-[238px] rounded-full overflow-hidden border-[3px] border-[#FEF08A] bg-slate-900 gpu-layer"
             style={{
               transform: `rotate(${rotation}deg)`,
-              transition: isSpinning ? 'transform 3.6s cubic-bezier(0.14, 0.86, 0.16, 1)' : 'none',
+              transition: isSpinning ? 'transform 3.6s cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
               willChange: isSpinning ? 'transform' : 'auto',
             }}
           >
