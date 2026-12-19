@@ -1,0 +1,12 @@
+{
+  "appId": "com.tapawayarrows.game",
+  "appName": "Tap Away Arrows",
+  "webDir": "dist",
+  "plugins": {
+    "AdMob": {
+      "appId": "ca-app-pub-9567195109385294~3420815657",
+      "rewardedAdId": "ca-app-pub-9567195109385294/5310969053",
+      "bannerAdId": "ca-app-pub-9567195109385294/5442317647"
+    }
+  }
+}
