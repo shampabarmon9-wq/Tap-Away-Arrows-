@@ -23,10 +23,10 @@ interface Props {
 
 const S = 50; // Cell size in SVG units
 const CORNER_R = 21; // Generous curve radius for smooth snake-like bends
-const ESCAPE_DURATION_MS = 460;
+const ESCAPE_DURATION_MS = 740;
 const TAP_MAX_MOVE_PX = 14;
 const HIT_RADIUS_SVG = 38; // Forgiving hit radius around every arrow body/head
-const ESCAPE_EASE = 'cubic-bezier(0.32, 0.04, 0.25, 1)';
+const ESCAPE_EASE = 'cubic-bezier(0.24, 0.06, 0.22, 1)';
 
 function roundedRectPath(x: number, y: number, w: number, h: number, r: number): string {
   const x2 = x + w;
@@ -169,18 +169,14 @@ function getArrowHeadPoints(dir: Direction, cx: number, cy: number): string {
   return `${cx + tip},${cy} ${cx - back},${cy - width} ${cx - back + 6},${cy} ${cx - back},${cy + width}`;
 }
 
-// Pure GPU-accelerated escaping arrow (mounted ONLY while a single arrow flies out)
+// Pure GPU-composited escaping arrow (zero stroke-dashoffset CPU re-rasterization!)
 const EscapingArrowOverlay: React.FC<{
   d: string;
-  bodyLength: number;
-  headAnchorX: number;
-  headAnchorY: number;
   headPoints: string;
   strokeWidth: number;
   dx: number;
   dy: number;
-  escapeDist: number;
-}> = ({ d, bodyLength, headAnchorX, headAnchorY, headPoints, strokeWidth, dx, dy, escapeDist }) => {
+}> = ({ d, headPoints, strokeWidth, dx, dy }) => {
   const [launched, setLaunched] = useState(false);
 
   useEffect(() => {
@@ -194,23 +190,22 @@ const EscapingArrowOverlay: React.FC<{
     };
   }, []);
 
-  const fullPath = `${d} L ${headAnchorX + dx} ${headAnchorY + dy}`;
-
   return (
-    <g>
+    <g
+      style={{
+        transform: launched ? `translate3d(${dx}px, ${dy}px, 0)` : 'translate3d(0px, 0px, 0)',
+        opacity: launched ? 0 : 1,
+        transition: `transform ${ESCAPE_DURATION_MS}ms ${ESCAPE_EASE}, opacity 240ms ease-in ${ESCAPE_DURATION_MS - 260}ms`,
+        willChange: 'transform, opacity',
+      }}
+    >
       <path
-        d={fullPath}
+        d={d}
         stroke="#2563EB"
         strokeWidth={strokeWidth}
         strokeLinecap="round"
         strokeLinejoin="round"
         fill="none"
-        strokeDasharray={`${Math.max(bodyLength, 0.1)} ${escapeDist + 2600}`}
-        style={{
-          strokeDashoffset: launched ? -escapeDist : 0,
-          transition: `stroke-dashoffset ${ESCAPE_DURATION_MS}ms ${ESCAPE_EASE}`,
-          willChange: 'stroke-dashoffset',
-        }}
       />
       <polygon
         points={headPoints}
@@ -218,11 +213,6 @@ const EscapingArrowOverlay: React.FC<{
         stroke="#2563EB"
         strokeWidth="3"
         strokeLinejoin="round"
-        style={{
-          transform: launched ? `translate(${dx}px, ${dy}px)` : 'translate(0px, 0px)',
-          transition: `transform ${ESCAPE_DURATION_MS}ms ${ESCAPE_EASE}`,
-          willChange: 'transform',
-        }}
       />
     </g>
   );
@@ -283,14 +273,10 @@ const ArrowItem = React.memo(
       return (
         <EscapingArrowOverlay
           d={geom.d}
-          bodyLength={geom.bodyLength}
-          headAnchorX={geom.headAnchorX}
-          headAnchorY={geom.headAnchorY}
           headPoints={geom.headPoints}
           strokeWidth={geom.strokeWidth}
           dx={dx}
           dy={dy}
-          escapeDist={escapeDist}
         />
       );
     }
@@ -381,7 +367,7 @@ export const ArrowBoard: React.FC<Props> = ({
 
   const boardW = levelData.width * S;
   const boardH = levelData.height * S;
-  const escapeDist = Math.max(2200, Math.max(boardW, boardH) * 1.5);
+  const escapeDist = Math.max(boardW, boardH) * 0.95 + 260;
   const hasFreeReset = freeResets > 0;
   const canAffordRestart = coins >= RESTART_COST;
 

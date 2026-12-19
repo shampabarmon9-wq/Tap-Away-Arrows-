@@ -7,14 +7,14 @@ interface PluginListenerHandle {
   remove: () => Promise<void>;
 }
 
+type BannerSizeOption = 'BANNER' | 'ADAPTIVE_BANNER';
+
 interface NativeAdMobPlugin {
-  initialize?: (opts: {
-    initializeForTesting?: boolean;
-  }) => Promise<void>;
+  initialize?: (opts: { initializeForTesting?: boolean }) => Promise<void>;
   showBanner?: (opts: {
     adId: string;
     position?: 'TOP_CENTER' | 'CENTER' | 'BOTTOM_CENTER';
-    adSize?: 'BANNER' | 'ADAPTIVE_BANNER';
+    adSize?: BannerSizeOption;
     margin?: number;
     isTesting?: boolean;
   }) => Promise<void>;
@@ -32,38 +32,61 @@ interface NativeAdMobPlugin {
   ) => Promise<PluginListenerHandle>;
 }
 
+interface CapacitorBridge {
+  isNativePlatform?: () => boolean;
+  Plugins?: { AdMob?: NativeAdMobPlugin };
+  registerPlugin?: <T>(name: string) => T;
+}
+
+let cachedRegisteredAdMob: NativeAdMobPlugin | null = null;
+
 function getNativeAdMob(): NativeAdMobPlugin | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as {
-    Capacitor?: { Plugins?: { AdMob?: NativeAdMobPlugin } };
+    Capacitor?: CapacitorBridge;
     AdMob?: NativeAdMobPlugin;
   };
-  return w.Capacitor?.Plugins?.AdMob || w.AdMob || null;
+  if (w.Capacitor?.Plugins?.AdMob) return w.Capacitor.Plugins.AdMob;
+  if (w.AdMob) return w.AdMob;
+  if (
+    w.Capacitor &&
+    typeof w.Capacitor.registerPlugin === 'function' &&
+    (typeof w.Capacitor.isNativePlatform !== 'function' || w.Capacitor.isNativePlatform())
+  ) {
+    if (!cachedRegisteredAdMob) {
+      try {
+        cachedRegisteredAdMob = w.Capacitor.registerPlugin<NativeAdMobPlugin>('AdMob');
+      } catch {
+        return null;
+      }
+    }
+    return cachedRegisteredAdMob;
+  }
+  return null;
 }
 
-export type RewardedCallbacks = {
-  onReward: () => void;
-  onComplete: () => void;
-  onUnavailable?: () => void;
-};
-
-const BANNER_RETRY_DELAYS_MS = [4000, 8000, 15000, 30000];
-const REWARD_RETRY_DELAYS_MS = [4000, 10000, 20000, 35000];
+const BANNER_RETRY_DELAYS_MS = [3500, 7000, 12000, 20000, 30000];
+const REWARD_RETRY_DELAYS_MS = [4000, 9000, 18000, 30000];
 const REWARD_WAIT_TIMEOUT_MS = 9000;
+const HIDE_BANNER_DEBOUNCE_MS = 220;
 
 let initPromise: Promise<boolean> | null = null;
 let listenersAttached = false;
+let globalEventsAttached = false;
 
-// Banner state (serialized queue prevents Home <-> Gameplay hide/show races)
+// Banner state (serialized queue + debounced hide prevents StrictMode & screen-switch flaps)
 let bannerCreated = false;
 let bannerVisible = false;
 let bannerShouldBeVisible = false;
 let bannerLoaded = false;
 let bannerRetryCount = 0;
 let bannerRetryTimer: number | null = null;
+let bannerHideTimer: number | null = null;
 let bannerQueue: Promise<void> = Promise.resolve();
-let bannerHeightPx = 62;
+let bannerHeightPx = 60;
+let currentBannerSize: BannerSizeOption = 'BANNER';
 const bannerHeightListeners = new Set<(h: number) => void>();
+const bannerStateListeners = new Set<(loaded: boolean) => void>();
 
 // Rewarded preloading state
 let rewardedReady = false;
@@ -80,6 +103,13 @@ function clearBannerRetry() {
   }
 }
 
+function clearBannerHide() {
+  if (bannerHideTimer !== null) {
+    window.clearTimeout(bannerHideTimer);
+    bannerHideTimer = null;
+  }
+}
+
 function clearRewardRetry() {
   if (rewardedRetryTimer !== null) {
     window.clearTimeout(rewardedRetryTimer);
@@ -88,14 +118,49 @@ function clearRewardRetry() {
 }
 
 function notifyBannerHeight(h: number) {
-  const clamped = Math.max(50, Math.min(110, Math.round(h)));
+  const clamped = Math.max(52, Math.min(110, Math.round(h)));
   if (clamped === bannerHeightPx) return;
   bannerHeightPx = clamped;
   bannerHeightListeners.forEach((cb) => cb(clamped));
 }
 
+function notifyBannerLoaded(loaded: boolean) {
+  if (loaded === bannerLoaded) return;
+  bannerLoaded = loaded;
+  bannerStateListeners.forEach((cb) => cb(loaded));
+}
+
 function dispatchAdLoading(loading: boolean) {
   window.dispatchEvent(new CustomEvent('adLoading', { detail: { loading } }));
+}
+
+function attachGlobalLifecycleListeners() {
+  if (globalEventsAttached || typeof window === 'undefined') return;
+  globalEventsAttached = true;
+
+  window.addEventListener('online', () => {
+    if (bannerShouldBeVisible && !bannerLoaded) {
+      bannerRetryCount = 0;
+      clearBannerRetry();
+      AdManager.forceRefreshBanner();
+    }
+    if (!rewardedReady) {
+      rewardedRetryCount = 0;
+      AdManager.preloadRewarded();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (bannerShouldBeVisible && !bannerLoaded) {
+        clearBannerRetry();
+        AdManager.forceRefreshBanner();
+      }
+      if (!rewardedReady && !rewardedLoading) {
+        AdManager.preloadRewarded();
+      }
+    }
+  });
 }
 
 function attachListeners(admob: NativeAdMobPlugin) {
@@ -104,7 +169,7 @@ function attachListeners(admob: NativeAdMobPlugin) {
 
   try {
     admob.addListener('bannerAdLoaded', () => {
-      bannerLoaded = true;
+      notifyBannerLoaded(true);
       bannerRetryCount = 0;
       clearBannerRetry();
     });
@@ -113,11 +178,14 @@ function attachListeners(admob: NativeAdMobPlugin) {
       const size = info as Partial<BannerSizeInfo> | null;
       if (size && typeof size.height === 'number' && size.height > 0) {
         notifyBannerHeight(size.height + 6);
+        notifyBannerLoaded(true);
       }
     });
 
     admob.addListener('bannerAdFailedToLoad', () => {
-      bannerLoaded = false;
+      notifyBannerLoaded(false);
+      // Alternate between BANNER (320x50) and ADAPTIVE_BANNER on retry for maximum Android fill rate
+      currentBannerSize = currentBannerSize === 'BANNER' ? 'ADAPTIVE_BANNER' : 'BANNER';
       scheduleBannerRetry();
     });
 
@@ -137,12 +205,28 @@ function attachListeners(admob: NativeAdMobPlugin) {
     admob.addListener('onRewardedVideoAdDismissed', () => {
       rewardedReady = false;
       showingRewarded = false;
-      // Immediately start fetching the next rewarded ad in the background
       AdManager.preloadRewarded();
     });
   } catch {
-    // Ignore listener registration issues on partial plugin mocks
+    // Ignore listener issues if bridge only exposes subset
   }
+}
+
+async function createAndShowBanner(admob: NativeAdMobPlugin) {
+  if (bannerCreated && admob.removeBanner) {
+    await admob.removeBanner().catch(() => {});
+    bannerCreated = false;
+    bannerVisible = false;
+  }
+  await admob.showBanner?.({
+    adId: AdManager.config.bannerAdId,
+    position: 'BOTTOM_CENTER',
+    adSize: currentBannerSize,
+    margin: 0,
+    isTesting: false,
+  });
+  bannerCreated = true;
+  bannerVisible = true;
 }
 
 function scheduleBannerRetry() {
@@ -156,23 +240,11 @@ function scheduleBannerRetry() {
       enqueueBannerOp(async (admob) => {
         if (!bannerShouldBeVisible) return;
         try {
-          if (bannerCreated && admob.removeBanner) {
-            await admob.removeBanner().catch(() => {});
-            bannerCreated = false;
-            bannerVisible = false;
-          }
-          await admob.showBanner?.({
-            adId: AdManager.config.bannerAdId,
-            position: 'BOTTOM_CENTER',
-            adSize: 'ADAPTIVE_BANNER',
-            margin: 0,
-            isTesting: false,
-          });
-          bannerCreated = true;
-          bannerVisible = true;
+          await createAndShowBanner(admob);
         } catch {
           bannerCreated = false;
           bannerVisible = false;
+          currentBannerSize = currentBannerSize === 'BANNER' ? 'ADAPTIVE_BANNER' : 'BANNER';
           scheduleBannerRetry();
         }
       });
@@ -232,6 +304,8 @@ export const AdManager = {
 
   getBannerHeight: () => bannerHeightPx,
 
+  isBannerLoaded: () => bannerLoaded,
+
   subscribeBannerHeight: (listener: (h: number) => void) => {
     bannerHeightListeners.add(listener);
     listener(bannerHeightPx);
@@ -240,12 +314,20 @@ export const AdManager = {
     };
   },
 
+  subscribeBannerLoaded: (listener: (loaded: boolean) => void) => {
+    bannerStateListeners.add(listener);
+    listener(bannerLoaded);
+    return () => {
+      bannerStateListeners.delete(listener);
+    };
+  },
+
   init: () => {
+    attachGlobalLifecycleListeners();
     const admob = getNativeAdMob();
     if (!admob) return;
     ensureInitialized().then((ready) => {
       if (!ready) return;
-      // Preload first rewarded ad immediately so Claim Reward opens with zero lag
       AdManager.preloadRewarded();
       if (bannerShouldBeVisible) {
         AdManager.showBanner();
@@ -254,31 +336,36 @@ export const AdManager = {
   },
 
   showBanner: () => {
+    clearBannerHide();
     bannerShouldBeVisible = true;
     enqueueBannerOp(async (admob) => {
       if (!bannerShouldBeVisible) return;
       try {
-        if (bannerCreated && admob.resumeBanner) {
+        if (bannerCreated && bannerLoaded && admob.resumeBanner) {
           if (!bannerVisible) {
             await admob.resumeBanner();
             bannerVisible = true;
           }
-          if (!bannerLoaded) {
-            scheduleBannerRetry();
-          }
           return;
         }
-        if (admob.showBanner) {
-          await admob.showBanner({
-            adId: AdManager.config.bannerAdId,
-            position: 'BOTTOM_CENTER',
-            adSize: 'ADAPTIVE_BANNER',
-            margin: 0,
-            isTesting: false,
-          });
-          bannerCreated = true;
-          bannerVisible = true;
-        }
+        await createAndShowBanner(admob);
+      } catch {
+        bannerCreated = false;
+        bannerVisible = false;
+        currentBannerSize = currentBannerSize === 'BANNER' ? 'ADAPTIVE_BANNER' : 'BANNER';
+        scheduleBannerRetry();
+      }
+    });
+  },
+
+  forceRefreshBanner: () => {
+    clearBannerHide();
+    clearBannerRetry();
+    bannerShouldBeVisible = true;
+    enqueueBannerOp(async (admob) => {
+      if (!bannerShouldBeVisible) return;
+      try {
+        await createAndShowBanner(admob);
       } catch {
         bannerCreated = false;
         bannerVisible = false;
@@ -288,15 +375,20 @@ export const AdManager = {
   },
 
   hideBanner: () => {
-    bannerShouldBeVisible = false;
-    clearBannerRetry();
-    enqueueBannerOp(async (admob) => {
-      if (bannerShouldBeVisible) return;
-      if (bannerCreated && bannerVisible && admob.hideBanner) {
-        await admob.hideBanner().catch(() => {});
-        bannerVisible = false;
-      }
-    });
+    clearBannerHide();
+    // Debounce hides so React StrictMode & quick screen switches never flicker/kill the banner
+    bannerHideTimer = window.setTimeout(() => {
+      bannerHideTimer = null;
+      bannerShouldBeVisible = false;
+      clearBannerRetry();
+      enqueueBannerOp(async (admob) => {
+        if (bannerShouldBeVisible) return;
+        if (bannerCreated && bannerVisible && admob.hideBanner) {
+          await admob.hideBanner().catch(() => {});
+          bannerVisible = false;
+        }
+      });
+    }, HIDE_BANNER_DEBOUNCE_MS);
   },
 
   preloadRewarded: (): Promise<boolean> => {
@@ -339,7 +431,6 @@ export const AdManager = {
   },
 
   showInterstitial: (onComplete: () => void) => {
-    // Only Rewarded and Banner unit IDs are configured; keep rewarded warm instead.
     AdManager.preloadRewarded();
     onComplete();
   },
@@ -359,12 +450,9 @@ export const AdManager = {
         rewardedReady = false;
         admob
           .showRewardVideoAd!()
-          .then((result) => {
-            // In @capacitor-community/admob@6, resolving indicates ad completed & reward granted
-            if (result !== undefined || !earned) {
-              earned = true;
-              onReward();
-            }
+          .then(() => {
+            earned = true;
+            onReward();
           })
           .catch(() => {
             if (!earned) onUnavailable?.();
@@ -372,18 +460,15 @@ export const AdManager = {
           .finally(() => {
             showingRewarded = false;
             onComplete();
-            // Always preload the next rewarded ad right away
             AdManager.preloadRewarded();
           });
       };
 
       if (rewardedReady) {
-        // Instant open — zero loading lag!
         present();
         return;
       }
 
-      // Not ready yet: show lightweight loading indicator and wait with a safe timeout
       dispatchAdLoading(true);
       const timeout = new Promise<boolean>((resolve) => {
         window.setTimeout(() => resolve(false), REWARD_WAIT_TIMEOUT_MS);

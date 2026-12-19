@@ -3,13 +3,16 @@ import { AdManager } from '../lib/AdManager';
 
 export const BannerAd: React.FC = React.memo(() => {
   const [height, setHeight] = useState<number>(() => AdManager.getBannerHeight());
+  const [nativeLoaded, setNativeLoaded] = useState<boolean>(() => AdManager.isBannerLoaded());
   const isNative = AdManager.isNative();
 
   useEffect(() => {
-    const unsubscribe = AdManager.subscribeBannerHeight(setHeight);
+    const unsubHeight = AdManager.subscribeBannerHeight(setHeight);
+    const unsubLoaded = AdManager.subscribeBannerLoaded(setNativeLoaded);
     AdManager.showBanner();
     return () => {
-      unsubscribe();
+      unsubHeight();
+      unsubLoaded();
       AdManager.hideBanner();
     };
   }, []);
@@ -22,8 +25,9 @@ export const BannerAd: React.FC = React.memo(() => {
       data-admob-banner-id={AdManager.config.bannerAdId}
       aria-label="Advertisement banner"
     >
-      {!isNative && (
-        <div className="w-full max-w-[360px] h-[50px] my-1.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between px-3 gap-2.5 overflow-hidden">
+      {/* Keep a clean banner slot visible until the native AdMob view paints directly on top */}
+      {(!isNative || !nativeLoaded) && (
+        <div className="w-full max-w-[360px] h-[50px] my-1 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between px-3 gap-2.5 overflow-hidden">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-slate-900 text-amber-400 flex items-center justify-center text-[10px] font-extrabold shrink-0">
               AD

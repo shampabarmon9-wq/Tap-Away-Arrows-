@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
 import { ArrowLeft, Check, Lightbulb, Lock, Play, Sparkles } from 'lucide-react';
 import { SaveData } from '../types';
 import { audio } from '../lib/Audio';
@@ -155,14 +154,7 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
   };
 
   return (
-    <motion.div
-      key="shop"
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 16 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-      className="flex-1 flex flex-col bg-gradient-to-b from-[#F8FAFF] to-[#EDF2FA] h-full overflow-hidden"
-    >
+    <div className="flex-1 flex flex-col bg-gradient-to-b from-[#F8FAFF] to-[#EDF2FA] h-full overflow-hidden screen-enter">
       {/* Header */}
       <header className="bg-white border-b border-slate-200/80 pt-safe pb-3 px-safe shrink-0 shadow-sm">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
@@ -234,13 +226,9 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
       <main className="flex-1 overflow-y-auto px-safe py-4 pb-safe">
         <div className="max-w-4xl mx-auto">
           {feedback && (
-            <motion.div
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mb-3.5 px-4 py-2.5 rounded-full bg-slate-900 text-white text-sm font-bold text-center shadow-lg"
-            >
+            <div className="mb-3.5 px-4 py-2.5 rounded-full bg-slate-900 text-white text-sm font-bold text-center shadow-lg modal-pop">
               {feedback}
-            </motion.div>
+            </div>
           )}
 
           {tab === 'colors' ? (
@@ -340,12 +328,12 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                         audio.playTap();
                         setPreviewId(item.id);
                       }}
-                      className={`cursor-pointer bg-white rounded-3xl p-3 flex flex-col items-center border-2 transition-all active:scale-[0.98] ${
+                      className={`cursor-pointer bg-white rounded-3xl p-3 flex flex-col items-center border-2 active:scale-[0.98] ${
                         isSelected
-                          ? 'border-blue-600 shadow-md shadow-blue-600/15'
+                          ? 'border-blue-600 shadow-sm'
                           : isPreviewed
-                          ? 'border-slate-400 shadow-sm'
-                          : 'border-slate-200/80 hover:border-slate-300'
+                          ? 'border-slate-400'
+                          : 'border-slate-200/80'
                       }`}
                     >
                       {/* Mini Curved Snake Stage */}
@@ -476,6 +464,6 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
           )}
         </div>
       </main>
-    </motion.div>
+    </div>
   );
 };

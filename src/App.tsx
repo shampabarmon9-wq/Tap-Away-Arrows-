@@ -21,7 +21,6 @@ import {
   Trash2,
   Palette,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 
 type Screen = 'splash' | 'home' | 'settings' | 'gameplay' | 'shop';
 
@@ -335,18 +334,11 @@ export default function App() {
   return (
     <div className="w-full h-dvh bg-[#F3F6FB] text-slate-900 font-sans overflow-hidden flex flex-col relative">
       {/* Global toast */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            initial={{ opacity: 0, y: -16 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            className="fixed top-4 left-1/2 -translate-x-1/2 z-[110] bg-slate-900 text-white text-sm font-semibold px-4 py-2.5 rounded-2xl shadow-xl whitespace-nowrap"
-          >
-            {toast}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {toast && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[110] bg-slate-900 text-white text-sm font-semibold px-4 py-2.5 rounded-2xl shadow-xl whitespace-nowrap modal-pop">
+          {toast}
+        </div>
+      )}
 
       {/* Simulated Rewarded Ad / Native Loading Overlay */}
       {(isWatchingAd || isLoadingAd) && (
@@ -362,21 +354,10 @@ export default function App() {
       )}
 
       <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
-      <AnimatePresence mode="wait">
         {/* SPLASH */}
         {screen === 'splash' && (
-          <motion.div
-            key="splash"
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.25 }}
-            className="flex-1 flex flex-col items-center justify-center bg-gradient-to-br from-blue-600 to-blue-900 text-white p-6"
-          >
-            <motion.div
-              initial={{ scale: 0.85, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-              className="w-24 h-24 bg-white rounded-3xl flex items-center justify-center shadow-2xl mb-5"
-            >
+          <div className="flex-1 flex flex-col items-center justify-center bg-gradient-to-br from-blue-600 to-blue-900 text-white p-6">
+            <div className="w-24 h-24 bg-white rounded-3xl flex items-center justify-center shadow-2xl mb-5 modal-pop">
               <svg viewBox="0 0 100 100" className="w-16 h-16">
                 <path
                   d="M 24 68 L 24 44 Q 24 32 36 32 L 70 32"
@@ -395,22 +376,15 @@ export default function App() {
                   fill="none"
                 />
               </svg>
-            </motion.div>
+            </div>
             <h1 className="font-display text-4xl font-extrabold tracking-tight">Tap Away Arrows</h1>
             <p className="text-blue-200 mt-1.5 text-sm font-medium">Shape Escape Puzzle</p>
-          </motion.div>
+          </div>
         )}
 
         {/* HOME SCREEN */}
         {screen === 'home' && (
-          <motion.div
-            key="home"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            className="flex-1 flex flex-col h-full overflow-hidden bg-gradient-to-b from-[#F8FAFF] via-[#F1F5FC] to-[#E9F0FA]"
-          >
+          <div className="flex-1 flex flex-col h-full overflow-hidden bg-gradient-to-b from-[#F8FAFF] via-[#F1F5FC] to-[#E9F0FA] screen-enter">
             {/* Top Bar: Settings left | Daily Login, Lucky Spin & Coin pill right */}
             <header className="pt-safe pb-2 px-safe shrink-0">
               <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
@@ -464,7 +438,7 @@ export default function App() {
                       <path d="M18 1 L15 6 L21 6 Z" fill="#0F172A" />
                     </svg>
                     {freeSpinAvailable && (
-                      <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white shadow-sm animate-pulse" />
+                      <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white shadow-sm" />
                     )}
                   </button>
 
@@ -480,12 +454,7 @@ export default function App() {
             {/* Centered Classic Home Layout */}
             <main className="flex-1 flex flex-col items-center justify-center px-safe pb-safe max-w-md mx-auto w-full text-center">
               {/* Emblem */}
-              <motion.div
-                initial={{ scale: 0.9, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-                className="w-24 h-24 rounded-[30px] bg-gradient-to-b from-blue-500 to-blue-700 border-b-[6px] border-blue-900 shadow-xl shadow-blue-600/25 flex items-center justify-center mb-6"
-              >
+              <div className="w-24 h-24 rounded-[30px] bg-gradient-to-b from-blue-500 to-blue-700 border-b-[6px] border-blue-900 shadow-lg flex items-center justify-center mb-6">
                 <svg viewBox="0 0 120 120" className="w-16 h-16">
                   <path
                     d="M 28 84 C 28 52 28 38 56 38 L 84 38"
@@ -520,7 +489,7 @@ export default function App() {
                     fill="none"
                   />
                 </svg>
-              </motion.div>
+              </div>
 
               {/* Title */}
               <h1 className="font-display text-5xl font-extrabold text-slate-900 tracking-tight leading-[1.02]">
@@ -577,7 +546,7 @@ export default function App() {
                 </button>
               </div>
             </main>
-          </motion.div>
+          </div>
         )}
 
         {/* SHOP SCREEN */}
@@ -592,14 +561,7 @@ export default function App() {
 
         {/* SETTINGS SCREEN */}
         {screen === 'settings' && (
-          <motion.div
-            key="settings"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 16 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="flex-1 flex flex-col bg-[#F3F6FB] h-full overflow-y-auto"
-          >
+          <div className="flex-1 flex flex-col bg-[#F3F6FB] h-full overflow-y-auto screen-enter">
             <header className="bg-white border-b border-slate-200/80 pt-safe pb-4 px-safe shrink-0">
               <div className="max-w-lg mx-auto flex items-center gap-3">
                 <button
@@ -682,59 +644,44 @@ export default function App() {
               </div>
             </main>
 
-            <AnimatePresence>
-              {confirmReset && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4"
-                  onClick={() => setConfirmReset(false)}
+            {confirmReset && (
+              <div
+                className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4 backdrop-fade"
+                onClick={() => setConfirmReset(false)}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl modal-pop"
                 >
-                  <motion.div
-                    initial={{ scale: 0.94, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.94, opacity: 0 }}
-                    onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl"
-                  >
-                    <h3 className="font-display text-xl font-bold text-slate-900 mb-2">
-                      Reset all progress?
-                    </h3>
-                    <p className="text-sm text-slate-500 mb-5">
-                      This sets your level back to 1, coins to 0, and clears unlocked colors and streaks.
-                    </p>
-                    <div className="grid grid-cols-2 gap-3">
-                      <button
-                        onClick={() => setConfirmReset(false)}
-                        className="min-h-[46px] rounded-xl bg-slate-100 text-slate-700 font-semibold text-sm"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        onClick={handleResetProgress}
-                        className="min-h-[46px] rounded-xl bg-rose-600 text-white font-semibold text-sm"
-                      >
-                        Reset Now
-                      </button>
-                    </div>
-                  </motion.div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </motion.div>
+                  <h3 className="font-display text-xl font-bold text-slate-900 mb-2">
+                    Reset all progress?
+                  </h3>
+                  <p className="text-sm text-slate-500 mb-5">
+                    This sets your level back to 1, coins to 0, and clears unlocked colors and streaks.
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      onClick={() => setConfirmReset(false)}
+                      className="min-h-[46px] rounded-xl bg-slate-100 text-slate-700 font-semibold text-sm"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={handleResetProgress}
+                      className="min-h-[46px] rounded-xl bg-rose-600 text-white font-semibold text-sm"
+                    >
+                      Reset Now
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {/* GAMEPLAY */}
         {screen === 'gameplay' && currentLevelData && (
-          <motion.div
-            key="gameplay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="flex-1 flex flex-col bg-[#F3F6FB] absolute inset-0"
-          >
+          <div className="flex-1 flex flex-col bg-[#F3F6FB] absolute inset-0 screen-enter">
             {/* Compact Top Bar */}
             <header className="pt-safe pb-2 px-safe shrink-0">
               <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
@@ -805,131 +752,108 @@ export default function App() {
             </div>
 
             {/* Win & Lose Modals */}
-            <AnimatePresence>
-              {showWinModal && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5"
-                >
-                  <motion.div
-                    initial={{ scale: 0.9, y: 24 }}
-                    animate={{ scale: 1, y: 0 }}
-                    className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center shadow-2xl border border-slate-200"
+            {showWinModal && (
+              <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5 backdrop-fade">
+                <div className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center shadow-2xl border border-slate-200 modal-pop">
+                  <div className="flex items-center gap-2 mb-4">
+                    <Star size={34} className="text-amber-400 fill-amber-400" />
+                    <Star size={44} className="text-amber-400 fill-amber-400 -mt-3" />
+                    <Star size={34} className="text-amber-400 fill-amber-400" />
+                  </div>
+                  <h2 className="font-display text-3xl font-extrabold text-slate-900">
+                    Cleared!
+                  </h2>
+                  <p className="text-sm text-slate-500 mt-1 mb-5">
+                    {currentLevelData.name} · {currentLevelData.difficulty}
+                  </p>
+
+                  <div className="flex items-center gap-2 mb-6 bg-amber-50 border border-amber-200/80 px-5 py-3 rounded-2xl">
+                    <span className="text-amber-700 font-semibold text-sm">Reward</span>
+                    <CoinIcon size={24} />
+                    <span className="font-display text-amber-800 font-extrabold text-2xl tabular-nums">
+                      +{currentLevelData.rewardCoins}
+                    </span>
+                  </div>
+
+                  <button
+                    onClick={handleClaimReward}
+                    className="w-full min-h-[54px] bg-blue-600 text-white rounded-2xl font-display text-lg font-bold active:scale-[0.98] transition-transform mb-3 flex items-center justify-center gap-2"
                   >
-                    <div className="flex items-center gap-2 mb-4">
-                      <Star size={34} className="text-amber-400 fill-amber-400" />
-                      <Star size={44} className="text-amber-400 fill-amber-400 -mt-3" />
-                      <Star size={34} className="text-amber-400 fill-amber-400" />
-                    </div>
-                    <h2 className="font-display text-3xl font-extrabold text-slate-900">
-                      Cleared!
-                    </h2>
-                    <p className="text-sm text-slate-500 mt-1 mb-5">
-                      {currentLevelData.name} · {currentLevelData.difficulty}
-                    </p>
-
-                    <div className="flex items-center gap-2 mb-6 bg-amber-50 border border-amber-200/80 px-5 py-3 rounded-2xl">
-                      <span className="text-amber-700 font-semibold text-sm">Reward</span>
-                      <CoinIcon size={24} />
-                      <span className="font-display text-amber-800 font-extrabold text-2xl tabular-nums">
-                        +{currentLevelData.rewardCoins}
-                      </span>
-                    </div>
-
-                    <button
-                      onClick={handleClaimReward}
-                      className="w-full min-h-[54px] bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-display text-lg font-bold shadow-lg shadow-blue-600/25 active:scale-[0.98] transition-all mb-3 flex items-center justify-center gap-2"
-                    >
-                      <Play size={18} className="fill-white" />
-                      <span>Claim Reward</span>
-                    </button>
-                    <button
-                      onClick={handleClaimDouble}
-                      className="w-full min-h-[50px] bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-2xl font-display text-base font-bold active:scale-[0.98] transition-all flex items-center justify-center gap-2 tabular-nums"
-                    >
-                      <Play size={16} className="fill-amber-700 text-amber-700" />
-                      <span>Claim x2 (+{currentLevelData.rewardCoins * 2})</span>
-                    </button>
-                  </motion.div>
-                </motion.div>
-              )}
-
-              {showLoseModal && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5"
-                >
-                  <motion.div
-                    initial={{ scale: 0.9, y: 24 }}
-                    animate={{ scale: 1, y: 0 }}
-                    className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center shadow-2xl border border-slate-200"
+                    <Play size={18} className="fill-white" />
+                    <span>Claim Reward</span>
+                  </button>
+                  <button
+                    onClick={handleClaimDouble}
+                    className="w-full min-h-[50px] bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl font-display text-base font-bold active:scale-[0.98] transition-transform flex items-center justify-center gap-2 tabular-nums"
                   >
-                    <div className="w-18 h-18 bg-rose-50 rounded-2xl flex items-center justify-center mb-4">
-                      <Heart size={36} className="text-rose-500 fill-rose-500" />
-                    </div>
-                    <h2 className="font-display text-2xl font-extrabold text-slate-900 mb-1.5">
-                      Out of Lives
-                    </h2>
-                    <p className="text-sm text-slate-500 mb-6 text-center">
-                      Watch a short ad to refill 3 hearts and keep going.
-                    </p>
-                    <button
-                      onClick={handleRevive}
-                      className="w-full min-h-[54px] bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-display text-lg font-bold shadow-lg shadow-blue-600/25 active:scale-[0.98] transition-all mb-3 flex items-center justify-center gap-2"
-                    >
-                      <Play size={18} className="fill-white" />
-                      <span>Watch Ad to Revive</span>
-                    </button>
-                    <button
-                      onClick={handleRestartLose}
-                      className="w-full min-h-[48px] bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl font-semibold text-base active:scale-[0.98] transition-all flex items-center justify-center gap-2 tabular-nums"
-                    >
-                      {save.freeResets > 0 ? (
-                        <span>Free Restart ({save.freeResets} left)</span>
-                      ) : save.coins >= RESTART_COST ? (
-                        <>
-                          <CoinIcon size={18} />
-                          <span>Restart Level ({RESTART_COST})</span>
-                        </>
-                      ) : (
-                        <span>Watch Ad to Restart</span>
-                      )}
-                    </button>
-                  </motion.div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </motion.div>
+                    <Play size={16} className="fill-amber-700 text-amber-700" />
+                    <span>Claim x2 (+{currentLevelData.rewardCoins * 2})</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showLoseModal && (
+              <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5 backdrop-fade">
+                <div className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center shadow-2xl border border-slate-200 modal-pop">
+                  <div className="w-18 h-18 bg-rose-50 rounded-2xl flex items-center justify-center mb-4">
+                    <Heart size={36} className="text-rose-500 fill-rose-500" />
+                  </div>
+                  <h2 className="font-display text-2xl font-extrabold text-slate-900 mb-1.5">
+                    Out of Lives
+                  </h2>
+                  <p className="text-sm text-slate-500 mb-6 text-center">
+                    Watch a short ad to refill 3 hearts and keep going.
+                  </p>
+                  <button
+                    onClick={handleRevive}
+                    className="w-full min-h-[54px] bg-blue-600 text-white rounded-2xl font-display text-lg font-bold active:scale-[0.98] transition-transform mb-3 flex items-center justify-center gap-2"
+                  >
+                    <Play size={18} className="fill-white" />
+                    <span>Watch Ad to Revive</span>
+                  </button>
+                  <button
+                    onClick={handleRestartLose}
+                    className="w-full min-h-[48px] bg-slate-100 text-slate-700 rounded-2xl font-semibold text-base active:scale-[0.98] transition-transform flex items-center justify-center gap-2 tabular-nums"
+                  >
+                    {save.freeResets > 0 ? (
+                      <span>Free Restart ({save.freeResets} left)</span>
+                    ) : save.coins >= RESTART_COST ? (
+                      <>
+                        <CoinIcon size={18} />
+                        <span>Restart Level ({RESTART_COST})</span>
+                      </>
+                    ) : (
+                      <span>Watch Ad to Restart</span>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         )}
-      </AnimatePresence>
       </div>
 
       {/* Persistent Banner Ad across Home & Gameplay (never unmounts on screen switch!) */}
       {(screen === 'home' || screen === 'gameplay') && <BannerAd />}
 
       {/* Home Modals */}
-      <AnimatePresence>
-        {showDailyLogin && (
-          <DailyLoginModal
-            dailyLogin={save.dailyLogin}
-            onClaim={handleClaimDailyLogin}
-            onClose={() => setShowDailyLogin(false)}
-          />
-        )}
-        {showDailySpin && (
-          <DailySpinModal
-            freeSpinAvailable={freeSpinAvailable}
-            extraSpinsLeft={extraSpinsLeft}
-            onWinPrize={handleSpinWin}
-            onWatchAdForSpin={handleWatchAdForSpin}
-            onClose={() => setShowDailySpin(false)}
-          />
-        )}
-      </AnimatePresence>
+      {showDailyLogin && (
+        <DailyLoginModal
+          dailyLogin={save.dailyLogin}
+          onClaim={handleClaimDailyLogin}
+          onClose={() => setShowDailyLogin(false)}
+        />
+      )}
+      {showDailySpin && (
+        <DailySpinModal
+          freeSpinAvailable={freeSpinAvailable}
+          extraSpinsLeft={extraSpinsLeft}
+          onWinPrize={handleSpinWin}
+          onWatchAdForSpin={handleWatchAdForSpin}
+          onClose={() => setShowDailySpin(false)}
+        />
+      )}
     </div>
   );
 }

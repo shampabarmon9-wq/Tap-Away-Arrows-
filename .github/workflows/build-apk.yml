@@ -72,7 +72,9 @@ jobs:
         run: npm install --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/admob@6
 
       - name: Build web app
-        run: npm run build
+        run: |
+          npm run build
+          rm -rf dist/assets/aistudio
 
       - name: Generate Android project
         run: |
@@ -102,7 +104,10 @@ jobs:
           done
 
       - name: Sync web assets & plugins to Android
-        run: npx cap sync android
+        run: |
+          npx cap sync android
+          cat android/app/src/main/assets/capacitor.plugins.json
+          grep -q "AdMob" android/app/src/main/assets/capacitor.plugins.json
 
       - name: Build Debug APK with Gradle
         working-directory: android
