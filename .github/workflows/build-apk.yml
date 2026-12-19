@@ -85,6 +85,12 @@ jobs:
           cp android-config/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp android-config/strings.xml android/app/src/main/res/values/strings.xml
           cp android-config/colors.xml android/app/src/main/res/values/colors.xml
+          cat <<'EOF' > android/app/src/main/res/values/ic_launcher_background.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#1D4ED8</color>
+          </resources>
+          EOF
 
           # Ensure Android uses the Tap Away Arrows PNG launcher icon cleanly
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
@@ -102,7 +108,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Rename Debug APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk TapAwayArrows-debug.apk
