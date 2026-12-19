@@ -1,7 +1,10 @@
 package com.tapawayarrows.game;
 
 import android.app.Activity;
+import android.graphics.Color;
+import android.os.Build;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,18 +29,28 @@ import com.unity3d.services.banners.BannerErrorInfo;
 import com.unity3d.services.banners.BannerView;
 import com.unity3d.services.banners.UnityBannerSize;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "UnityAds")
 public class UnityAdsPlugin extends Plugin {
+    private static final String TAG = "UnityAdsPlugin";
     private static final String DEFAULT_GAME_ID = "800544190";
     private static final String DEFAULT_REWARDED_ID = "BP_Rewarded_Android";
     private static final String DEFAULT_BANNER_ID = "BP_Banner_Android";
+
+    private final List<PluginCall> pendingInitCalls = new ArrayList<>();
+    private final List<PluginCall> pendingRewardedLoadCalls = new ArrayList<>();
+    private boolean initializing = false;
 
     private FrameLayout bannerContainer;
     private BannerView bannerView;
     private String activeBannerPlacement = null;
     private boolean bannerLoaded = false;
+    private boolean bannerWanted = false;
+    private int requestedBannerWidth = 320;
+    private int requestedBannerHeight = 50;
 
     private boolean rewardedReady = false;
     private boolean rewardedLoading = false;
@@ -62,7 +75,16 @@ public class UnityAdsPlugin extends Plugin {
                 return;
             }
 
-            final AtomicBoolean settled = new AtomicBoolean(false);
+            synchronized (pendingInitCalls) {
+                pendingInitCalls.add(call);
+                if (initializing) {
+                    return;
+                }
+                initializing = true;
+            }
+
+            Log.d(TAG, "Initializing Unity Ads gameId=" + gameId + " testMode=" + testMode);
+
             UnityAds.initialize(
                 getContext().getApplicationContext(),
                 gameId,
@@ -70,18 +92,47 @@ public class UnityAdsPlugin extends Plugin {
                 new IUnityAdsInitializationListener() {
                     @Override
                     public void onInitializationComplete() {
+                        Log.d(TAG, "Unity Ads initialization complete");
                         JSObject event = new JSObject();
                         event.put("initialized", true);
                         notifyListeners("unityInitialized", event);
-                        if (settled.compareAndSet(false, true)) {
-                            call.resolve(event);
+
+                        List<PluginCall> calls;
+                        synchronized (pendingInitCalls) {
+                            initializing = false;
+                            calls = new ArrayList<>(pendingInitCalls);
+                            pendingInitCalls.clear();
+                        }
+                        for (PluginCall pending : calls) {
+                            pending.resolve(event);
+                        }
+
+                        // If banner was requested before init completed, load it now
+                        if (bannerWanted && activeBannerPlacement != null) {
+                            activity.runOnUiThread(() ->
+                                loadBannerInternal(activity, activeBannerPlacement, requestedBannerWidth, requestedBannerHeight)
+                            );
                         }
                     }
 
                     @Override
                     public void onInitializationFailed(UnityAds.UnityAdsInitializationError error, String message) {
-                        if (settled.compareAndSet(false, true)) {
-                            call.reject("Unity Ads init failed: " + error + " - " + message);
+                        String errText = "Unity Ads init failed: " + error + " - " + message;
+                        Log.e(TAG, errText);
+
+                        JSObject event = new JSObject();
+                        event.put("code", error != null ? error.name() : "UNKNOWN");
+                        event.put("message", message != null ? message : errText);
+                        notifyListeners("unityInitFailed", event);
+
+                        List<PluginCall> calls;
+                        synchronized (pendingInitCalls) {
+                            initializing = false;
+                            calls = new ArrayList<>(pendingInitCalls);
+                            pendingInitCalls.clear();
+                        }
+                        for (PluginCall pending : calls) {
+                            pending.reject(errText);
                         }
                     }
                 }
@@ -102,10 +153,29 @@ public class UnityAdsPlugin extends Plugin {
         }
 
         activity.runOnUiThread(() -> {
+            String prevPlacement = activeBannerPlacement;
+            bannerWanted = true;
+            activeBannerPlacement = placementId;
+            requestedBannerWidth = width;
+            requestedBannerHeight = height;
+
             ensureBannerContainer(activity, height);
 
-            if (bannerView != null && placementId.equals(activeBannerPlacement) && bannerLoaded) {
+            if (!UnityAds.isInitialized()) {
+                Log.d(TAG, "showBanner queued until Unity Ads initialization completes");
+                JSObject ret = new JSObject();
+                ret.put("queued", true);
+                ret.put("height", height);
+                call.resolve(ret);
+                return;
+            }
+
+            if (bannerView != null && placementId.equals(prevPlacement) && bannerLoaded) {
+                bannerContainer.setBackgroundColor(Color.WHITE);
                 bannerContainer.setVisibility(View.VISIBLE);
+                bannerContainer.bringToFront();
+                bannerContainer.requestLayout();
+                bannerContainer.invalidate();
                 JSObject evt = new JSObject();
                 evt.put("height", height);
                 notifyListeners("bannerLoaded", evt);
@@ -113,67 +183,88 @@ public class UnityAdsPlugin extends Plugin {
                 return;
             }
 
-            destroyBannerInternal();
-            activeBannerPlacement = placementId;
-            bannerLoaded = false;
-
-            BannerView view = new BannerView(activity, placementId, new UnityBannerSize(width, height));
-            view.setListener(new BannerView.IListener() {
-                @Override
-                public void onBannerLoaded(BannerView bannerAdView) {
-                    bannerLoaded = true;
-                    activity.runOnUiThread(() -> {
-                        if (bannerContainer != null) {
-                            bannerContainer.setVisibility(View.VISIBLE);
-                        }
-                        JSObject evt = new JSObject();
-                        evt.put("height", height);
-                        notifyListeners("bannerLoaded", evt);
-                    });
-                }
-
-                @Override
-                public void onBannerShown(BannerView bannerAdView) {
-                    JSObject evt = new JSObject();
-                    evt.put("height", height);
-                    notifyListeners("bannerShown", evt);
-                }
-
-                @Override
-                public void onBannerClick(BannerView bannerAdView) {
-                    notifyListeners("bannerClicked", new JSObject());
-                }
-
-                @Override
-                public void onBannerFailedToLoad(BannerView bannerAdView, BannerErrorInfo errorInfo) {
-                    bannerLoaded = false;
-                    JSObject evt = new JSObject();
-                    evt.put("message", errorInfo != null ? errorInfo.errorMessage : "Banner load failed");
-                    notifyListeners("bannerFailedToLoad", evt);
-                }
-
-                @Override
-                public void onBannerLeftApplication(BannerView bannerAdView) {
-                    // No-op
-                }
-            });
-
-            FrameLayout.LayoutParams bannerParams = new FrameLayout.LayoutParams(
-                dpToPx(activity, width),
-                dpToPx(activity, height),
-                Gravity.CENTER
-            );
-            bannerContainer.removeAllViews();
-            bannerContainer.addView(view, bannerParams);
-            bannerContainer.setVisibility(View.VISIBLE);
-            bannerView = view;
-            view.load();
+            loadBannerInternal(activity, placementId, width, height);
 
             JSObject ret = new JSObject();
             ret.put("requested", true);
             ret.put("height", height);
             call.resolve(ret);
         });
+    }
+
+    private void loadBannerInternal(Activity activity, String placementId, int width, int height) {
+        ensureBannerContainer(activity, height);
+        destroyBannerViewOnly();
+        bannerLoaded = false;
+
+        Log.d(TAG, "Loading Unity Banner placementId=" + placementId + " size=" + width + "x" + height);
+
+        BannerView view = new BannerView(activity, placementId, new UnityBannerSize(width, height));
+        view.setListener(new BannerView.IListener() {
+            @Override
+            public void onBannerLoaded(BannerView bannerAdView) {
+                Log.d(TAG, "Unity Banner loaded: " + placementId);
+                bannerLoaded = true;
+                activity.runOnUiThread(() -> {
+                    if (bannerContainer != null && bannerWanted) {
+                        bannerContainer.setBackgroundColor(Color.WHITE);
+                        bannerContainer.setVisibility(View.VISIBLE);
+                        bannerContainer.bringToFront();
+                        bannerContainer.requestLayout();
+                        bannerContainer.invalidate();
+                    }
+                    JSObject evt = new JSObject();
+                    evt.put("height", height);
+                    evt.put("placementId", placementId);
+                    notifyListeners("bannerLoaded", evt);
+                });
+            }
+
+            @Override
+            public void onBannerShown(BannerView bannerAdView) {
+                Log.d(TAG, "Unity Banner shown: " + placementId);
+                bannerLoaded = true;
+                JSObject evt = new JSObject();
+                evt.put("height", height);
+                evt.put("placementId", placementId);
+                notifyListeners("bannerShown", evt);
+            }
+
+            @Override
+            public void onBannerClick(BannerView bannerAdView) {
+                notifyListeners("bannerClicked", new JSObject());
+            }
+
+            @Override
+            public void onBannerFailedToLoad(BannerView bannerAdView, BannerErrorInfo errorInfo) {
+                String code = errorInfo != null && errorInfo.errorCode != null ? errorInfo.errorCode.name() : "UNKNOWN";
+                String msg = errorInfo != null && errorInfo.errorMessage != null ? errorInfo.errorMessage : "Banner load failed";
+                Log.e(TAG, "Unity Banner failed: " + code + " - " + msg);
+                bannerLoaded = false;
+                JSObject evt = new JSObject();
+                evt.put("code", code);
+                evt.put("message", msg);
+                evt.put("placementId", placementId);
+                notifyListeners("bannerFailedToLoad", evt);
+            }
+
+            @Override
+            public void onBannerLeftApplication(BannerView bannerAdView) {
+                // No-op
+            }
+        });
+
+        FrameLayout.LayoutParams bannerParams = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        );
+        bannerContainer.removeAllViews();
+        bannerContainer.addView(view, bannerParams);
+        bannerContainer.setVisibility(bannerWanted ? View.VISIBLE : View.GONE);
+        bannerContainer.bringToFront();
+        bannerView = view;
+        view.load();
     }
 
     @PluginMethod
@@ -184,6 +275,7 @@ public class UnityAdsPlugin extends Plugin {
             return;
         }
         activity.runOnUiThread(() -> {
+            bannerWanted = false;
             if (bannerContainer != null) {
                 bannerContainer.setVisibility(View.GONE);
             }
@@ -199,6 +291,7 @@ public class UnityAdsPlugin extends Plugin {
             return;
         }
         activity.runOnUiThread(() -> {
+            bannerWanted = false;
             destroyBannerInternal();
             call.resolve();
         });
@@ -216,47 +309,66 @@ public class UnityAdsPlugin extends Plugin {
         if (rewardedReady && placementId.equals(loadedRewardedPlacement)) {
             JSObject ret = new JSObject();
             ret.put("loaded", true);
+            ret.put("placementId", placementId);
             call.resolve(ret);
             return;
         }
 
-        if (rewardedLoading) {
-            JSObject ret = new JSObject();
-            ret.put("loaded", false);
-            ret.put("loading", true);
-            call.resolve(ret);
-            return;
+        synchronized (pendingRewardedLoadCalls) {
+            pendingRewardedLoadCalls.add(call);
+            if (rewardedLoading) {
+                return;
+            }
+            rewardedLoading = true;
         }
 
-        rewardedLoading = true;
-        final AtomicBoolean settled = new AtomicBoolean(false);
+        loadRewardedInternal(placementId);
+    }
 
+    private void loadRewardedInternal(String placementId) {
+        Log.d(TAG, "Loading Unity Rewarded placementId=" + placementId);
         UnityAds.load(placementId, new UnityAdsLoadOptions(), new IUnityAdsLoadListener() {
             @Override
             public void onUnityAdsAdLoaded(String loadedId) {
-                rewardedLoading = false;
-                rewardedReady = true;
-                loadedRewardedPlacement = loadedId;
+                Log.d(TAG, "Unity Rewarded loaded: " + loadedId);
                 JSObject evt = new JSObject();
                 evt.put("placementId", loadedId);
                 evt.put("loaded", true);
                 notifyListeners("rewardedLoaded", evt);
-                if (settled.compareAndSet(false, true)) {
-                    call.resolve(evt);
+
+                List<PluginCall> calls;
+                synchronized (pendingRewardedLoadCalls) {
+                    rewardedLoading = false;
+                    rewardedReady = true;
+                    loadedRewardedPlacement = loadedId;
+                    calls = new ArrayList<>(pendingRewardedLoadCalls);
+                    pendingRewardedLoadCalls.clear();
+                }
+                for (PluginCall pending : calls) {
+                    pending.resolve(evt);
                 }
             }
 
             @Override
             public void onUnityAdsFailedToLoad(String failedId, UnityAds.UnityAdsLoadError error, String message) {
-                rewardedLoading = false;
-                rewardedReady = false;
-                loadedRewardedPlacement = null;
+                String errText = "Rewarded load failed: " + error + " - " + message;
+                Log.e(TAG, errText);
                 JSObject evt = new JSObject();
                 evt.put("placementId", failedId);
-                evt.put("message", error + ": " + message);
+                evt.put("code", error != null ? error.name() : "UNKNOWN");
+                evt.put("message", message != null ? message : errText);
                 notifyListeners("rewardedFailedToLoad", evt);
-                if (settled.compareAndSet(false, true)) {
-                    call.reject("Rewarded load failed: " + error + " - " + message);
+
+                List<PluginCall> calls;
+                synchronized (pendingRewardedLoadCalls) {
+                    rewardedLoading = false;
+                    rewardedReady = false;
+                    loadedRewardedPlacement = null;
+                    calls = new ArrayList<>(pendingRewardedLoadCalls);
+                    pendingRewardedLoadCalls.clear();
+                }
+                for (PluginCall pending : calls) {
+                    pending.reject(errText);
                 }
             }
         });
@@ -276,22 +388,68 @@ public class UnityAdsPlugin extends Plugin {
             return;
         }
 
+        // If already loaded, show immediately; otherwise load and show directly on load complete
+        if (rewardedReady && placementId.equals(loadedRewardedPlacement)) {
+            presentRewardedOnUi(activity, placementId, call);
+            return;
+        }
+
+        Log.d(TAG, "Rewarded not ready yet, loading then showing: " + placementId);
+        UnityAds.load(placementId, new UnityAdsLoadOptions(), new IUnityAdsLoadListener() {
+            @Override
+            public void onUnityAdsAdLoaded(String loadedId) {
+                synchronized (pendingRewardedLoadCalls) {
+                    rewardedReady = true;
+                    rewardedLoading = false;
+                    loadedRewardedPlacement = loadedId;
+                }
+                presentRewardedOnUi(activity, loadedId, call);
+            }
+
+            @Override
+            public void onUnityAdsFailedToLoad(String failedId, UnityAds.UnityAdsLoadError error, String message) {
+                String errText = "Rewarded load failed: " + error + " - " + message;
+                Log.e(TAG, errText);
+                synchronized (pendingRewardedLoadCalls) {
+                    rewardedReady = false;
+                    rewardedLoading = false;
+                    loadedRewardedPlacement = null;
+                }
+                JSObject evt = new JSObject();
+                evt.put("placementId", failedId);
+                evt.put("code", error != null ? error.name() : "UNKNOWN");
+                evt.put("message", message != null ? message : errText);
+                notifyListeners("rewardedFailedToLoad", evt);
+                call.reject(errText);
+            }
+        });
+    }
+
+    private void presentRewardedOnUi(Activity activity, String placementId, PluginCall call) {
         activity.runOnUiThread(() -> {
             final AtomicBoolean settled = new AtomicBoolean(false);
-            rewardedReady = false;
-            loadedRewardedPlacement = null;
+            synchronized (pendingRewardedLoadCalls) {
+                rewardedReady = false;
+                loadedRewardedPlacement = null;
+            }
 
             UnityAds.show(activity, placementId, new UnityAdsShowOptions(), new IUnityAdsShowListener() {
                 @Override
                 public void onUnityAdsShowFailure(String id, UnityAds.UnityAdsShowError error, String message) {
-                    notifyListeners("rewardedDismissed", new JSObject());
+                    String errText = "Rewarded show failed: " + error + " - " + message;
+                    Log.e(TAG, errText);
+                    JSObject evt = new JSObject();
+                    evt.put("code", error != null ? error.name() : "UNKNOWN");
+                    evt.put("message", message != null ? message : errText);
+                    notifyListeners("rewardedDismissed", evt);
                     if (settled.compareAndSet(false, true)) {
-                        call.reject("Rewarded show failed: " + error + " - " + message);
+                        call.reject(errText);
                     }
                 }
 
                 @Override
                 public void onUnityAdsShowStart(String id) {
+                    Log.d(TAG, "Unity Rewarded started: " + id);
                     notifyListeners("rewardedOpened", new JSObject());
                 }
 
@@ -302,6 +460,7 @@ public class UnityAdsPlugin extends Plugin {
 
                 @Override
                 public void onUnityAdsShowComplete(String id, UnityAds.UnityAdsShowCompletionState state) {
+                    Log.d(TAG, "Unity Rewarded completed: " + id + " state=" + state);
                     boolean rewarded = state == UnityAds.UnityAdsShowCompletionState.COMPLETED;
                     JSObject ret = new JSObject();
                     ret.put("rewarded", rewarded);
@@ -323,6 +482,12 @@ public class UnityAdsPlugin extends Plugin {
         ViewGroup root = activity.getWindow().getDecorView().findViewById(android.R.id.content);
         FrameLayout container = new FrameLayout(activity);
         container.setVisibility(View.GONE);
+        container.setBackgroundColor(Color.TRANSPARENT);
+        container.setClickable(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            container.setElevation(dpToPx(activity, 24));
+            container.setTranslationZ(dpToPx(activity, 24));
+        }
 
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -354,9 +519,8 @@ public class UnityAdsPlugin extends Plugin {
         });
     }
 
-    private void destroyBannerInternal() {
+    private void destroyBannerViewOnly() {
         bannerLoaded = false;
-        activeBannerPlacement = null;
         if (bannerView != null) {
             try {
                 bannerView.destroy();
@@ -366,6 +530,15 @@ public class UnityAdsPlugin extends Plugin {
         }
         if (bannerContainer != null) {
             bannerContainer.removeAllViews();
+            bannerContainer.setBackgroundColor(Color.TRANSPARENT);
+            bannerContainer.setClickable(false);
+        }
+    }
+
+    private void destroyBannerInternal() {
+        activeBannerPlacement = null;
+        destroyBannerViewOnly();
+        if (bannerContainer != null) {
             bannerContainer.setVisibility(View.GONE);
         }
     }

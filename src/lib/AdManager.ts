@@ -8,10 +8,10 @@ interface NativeUnityAdsPlugin {
     placementId: string;
     width?: number;
     height?: number;
-  }) => Promise<{ requested?: boolean; height?: number }>;
+  }) => Promise<{ requested?: boolean; queued?: boolean; height?: number }>;
   hideBanner?: () => Promise<void>;
   removeBanner?: () => Promise<void>;
-  loadRewarded?: (opts: { placementId: string }) => Promise<{ loaded?: boolean; loading?: boolean }>;
+  loadRewarded?: (opts: { placementId: string }) => Promise<{ loaded?: boolean; placementId?: string }>;
   showRewarded?: (opts: { placementId: string }) => Promise<{ rewarded?: boolean; state?: string }>;
   addListener?: (
     eventName: string,
@@ -27,19 +27,27 @@ interface CapacitorBridge {
 
 let cachedRegisteredUnity: NativeUnityAdsPlugin | null = null;
 
+function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as {
+    Capacitor?: CapacitorBridge;
+    UnityAds?: NativeUnityAdsPlugin;
+  };
+  if (w.Capacitor?.isNativePlatform) {
+    return Boolean(w.Capacitor.isNativePlatform());
+  }
+  return Boolean(w.Capacitor?.Plugins?.UnityAds || w.UnityAds);
+}
+
 function getNativeUnityAds(): NativeUnityAdsPlugin | null {
-  if (typeof window === 'undefined') return null;
+  if (!isCapacitorNative()) return null;
   const w = window as unknown as {
     Capacitor?: CapacitorBridge;
     UnityAds?: NativeUnityAdsPlugin;
   };
   if (w.Capacitor?.Plugins?.UnityAds) return w.Capacitor.Plugins.UnityAds;
   if (w.UnityAds) return w.UnityAds;
-  if (
-    w.Capacitor &&
-    typeof w.Capacitor.registerPlugin === 'function' &&
-    (typeof w.Capacitor.isNativePlatform !== 'function' || w.Capacitor.isNativePlatform())
-  ) {
+  if (w.Capacitor && typeof w.Capacitor.registerPlugin === 'function') {
     if (!cachedRegisteredUnity) {
       try {
         cachedRegisteredUnity = w.Capacitor.registerPlugin<NativeUnityAdsPlugin>('UnityAds');
@@ -52,16 +60,19 @@ function getNativeUnityAds(): NativeUnityAdsPlugin | null {
   return null;
 }
 
-const BANNER_RETRY_DELAYS_MS = [3500, 7000, 12000, 20000, 30000];
-const REWARD_RETRY_DELAYS_MS = [4000, 9000, 18000, 30000];
-const REWARD_WAIT_TIMEOUT_MS = 9000;
+const INIT_RETRY_DELAYS_MS = [3000, 6000, 12000, 20000];
+const BANNER_RETRY_DELAYS_MS = [3000, 6000, 10000, 15000, 25000];
+const REWARD_RETRY_DELAYS_MS = [3500, 7000, 14000, 25000];
+const REWARD_WAIT_TIMEOUT_MS = 12000;
 const HIDE_BANNER_DEBOUNCE_MS = 220;
 
 let initPromise: Promise<boolean> | null = null;
+let initRetryCount = 0;
+let initRetryTimer: number | null = null;
 let listenersAttached = false;
 let globalEventsAttached = false;
 
-// Banner state (serialized queue + debounced hide prevents flicker on quick switches)
+// Banner state
 let bannerVisible = false;
 let bannerShouldBeVisible = false;
 let bannerLoaded = false;
@@ -80,6 +91,13 @@ let rewardedLoadPromise: Promise<boolean> | null = null;
 let rewardedRetryCount = 0;
 let rewardedRetryTimer: number | null = null;
 let showingRewarded = false;
+
+function clearInitRetry() {
+  if (initRetryTimer !== null) {
+    window.clearTimeout(initRetryTimer);
+    initRetryTimer = null;
+  }
+}
 
 function clearBannerRetry() {
   if (bannerRetryTimer !== null) {
@@ -119,31 +137,56 @@ function dispatchAdLoading(loading: boolean) {
   window.dispatchEvent(new CustomEvent('adLoading', { detail: { loading } }));
 }
 
+function scheduleInitRetry() {
+  if (initRetryTimer !== null) return;
+  const delay = INIT_RETRY_DELAYS_MS[Math.min(initRetryCount, INIT_RETRY_DELAYS_MS.length - 1)];
+  initRetryCount += 1;
+  initRetryTimer = window.setTimeout(() => {
+    initRetryTimer = null;
+    ensureInitialized().then((ready) => {
+      if (!ready) return;
+      AdManager.preloadRewarded();
+      if (bannerShouldBeVisible) {
+        AdManager.showBanner();
+      }
+    });
+  }, delay);
+}
+
 function attachGlobalLifecycleListeners() {
   if (globalEventsAttached || typeof window === 'undefined') return;
   globalEventsAttached = true;
 
   window.addEventListener('online', () => {
-    if (bannerShouldBeVisible && !bannerLoaded) {
-      bannerRetryCount = 0;
-      clearBannerRetry();
-      AdManager.forceRefreshBanner();
-    }
-    if (!rewardedReady) {
-      rewardedRetryCount = 0;
-      AdManager.preloadRewarded();
-    }
+    initRetryCount = 0;
+    bannerRetryCount = 0;
+    rewardedRetryCount = 0;
+    clearInitRetry();
+    clearBannerRetry();
+    clearRewardRetry();
+    ensureInitialized().then((ready) => {
+      if (!ready) return;
+      if (bannerShouldBeVisible && !bannerLoaded) {
+        AdManager.forceRefreshBanner();
+      }
+      if (!rewardedReady) {
+        AdManager.preloadRewarded();
+      }
+    });
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      if (bannerShouldBeVisible && !bannerLoaded) {
-        clearBannerRetry();
-        AdManager.forceRefreshBanner();
-      }
-      if (!rewardedReady && !rewardedLoading) {
-        AdManager.preloadRewarded();
-      }
+      ensureInitialized().then((ready) => {
+        if (!ready) return;
+        if (bannerShouldBeVisible && !bannerLoaded) {
+          clearBannerRetry();
+          AdManager.forceRefreshBanner();
+        }
+        if (!rewardedReady && !rewardedLoading) {
+          AdManager.preloadRewarded();
+        }
+      });
     }
   });
 }
@@ -153,6 +196,20 @@ function attachListeners(unity: NativeUnityAdsPlugin) {
   listenersAttached = true;
 
   try {
+    unity.addListener('unityInitialized', () => {
+      initRetryCount = 0;
+      clearInitRetry();
+      AdManager.preloadRewarded();
+      if (bannerShouldBeVisible && !bannerLoaded) {
+        AdManager.showBanner();
+      }
+    });
+
+    unity.addListener('unityInitFailed', () => {
+      initPromise = null;
+      scheduleInitRetry();
+    });
+
     unity.addListener('bannerLoaded', (info) => {
       const data = info as { height?: number } | null;
       if (data && typeof data.height === 'number' && data.height > 0) {
@@ -252,9 +309,14 @@ function ensureInitialized(): Promise<boolean> {
       gameId: AdManager.config.appId,
       testMode: false,
     })
-    .then(() => true)
+    .then(() => {
+      initRetryCount = 0;
+      clearInitRetry();
+      return true;
+    })
     .catch(() => {
       initPromise = null;
+      scheduleInitRetry();
       return false;
     });
   return initPromise;
@@ -266,7 +328,10 @@ function enqueueBannerOp(op: (unity: NativeUnityAdsPlugin) => Promise<void>) {
       const unity = getNativeUnityAds();
       if (!unity) return;
       const ready = await ensureInitialized();
-      if (!ready) return;
+      if (!ready) {
+        scheduleBannerRetry();
+        return;
+      }
       await op(unity);
     })
     .catch(() => {});
@@ -280,7 +345,7 @@ export const AdManager = {
     bannerAdId: 'BP_Banner_Android',
   },
 
-  isNative: () => Boolean(getNativeUnityAds()?.showBanner),
+  isNative: () => isCapacitorNative(),
 
   getBannerHeight: () => bannerHeightPx,
 
@@ -373,18 +438,21 @@ export const AdManager = {
       .then((ready) => {
         if (!ready || !unity.loadRewarded) {
           rewardedLoading = false;
+          scheduleRewardedRetry();
           return false;
         }
         return unity
           .loadRewarded({ placementId: AdManager.config.rewardedAdId })
           .then((res) => {
-            if (res?.loaded) {
-              rewardedReady = true;
-              rewardedLoading = false;
+            const ok = Boolean(res?.loaded);
+            rewardedReady = ok;
+            rewardedLoading = false;
+            if (ok) {
               rewardedRetryCount = 0;
-              return true;
+            } else {
+              scheduleRewardedRetry();
             }
-            return false;
+            return ok;
           })
           .catch(() => {
             rewardedReady = false;
@@ -411,57 +479,46 @@ export const AdManager = {
     onUnavailable?: () => void
   ) => {
     const unity = getNativeUnityAds();
-    if (unity?.loadRewarded && unity?.showRewarded) {
+    if (unity?.showRewarded) {
       if (showingRewarded) return;
       showingRewarded = true;
+      dispatchAdLoading(!rewardedReady);
 
-      const present = () => {
-        rewardedReady = false;
-        unity
-          .showRewarded!({ placementId: AdManager.config.rewardedAdId })
-          .then((res) => {
-            if (res?.rewarded) {
-              onReward();
-            } else {
-              onUnavailable?.();
-            }
-          })
-          .catch(() => {
-            onUnavailable?.();
-          })
-          .finally(() => {
-            showingRewarded = false;
-            onComplete();
-            AdManager.preloadRewarded();
-          });
-      };
-
-      if (rewardedReady) {
-        present();
-        return;
-      }
-
-      dispatchAdLoading(true);
-      const timeout = new Promise<boolean>((resolve) => {
-        window.setTimeout(() => resolve(false), REWARD_WAIT_TIMEOUT_MS);
+      const timeout = new Promise<{ rewarded?: boolean; timedOut?: boolean }>((resolve) => {
+        window.setTimeout(() => resolve({ timedOut: true }), REWARD_WAIT_TIMEOUT_MS);
       });
-      Promise.race([AdManager.preloadRewarded(), timeout])
-        .then((loaded) => {
+
+      const run = ensureInitialized().then((ready) => {
+        if (!ready) {
+          return { rewarded: false, failed: true };
+        }
+        rewardedReady = false;
+        return unity
+          .showRewarded!({ placementId: AdManager.config.rewardedAdId })
+          .then((res) => ({ rewarded: Boolean(res?.rewarded) }))
+          .catch(() => ({ rewarded: false, failed: true }));
+      });
+
+      Promise.race([run, timeout])
+        .then((res) => {
           dispatchAdLoading(false);
-          if (loaded) {
-            present();
+          if (res?.rewarded) {
+            onReward();
           } else {
-            showingRewarded = false;
             onUnavailable?.();
-            onComplete();
             scheduleRewardedRetry();
           }
         })
         .catch(() => {
           dispatchAdLoading(false);
-          showingRewarded = false;
           onUnavailable?.();
+          scheduleRewardedRetry();
+        })
+        .finally(() => {
+          dispatchAdLoading(false);
+          showingRewarded = false;
           onComplete();
+          AdManager.preloadRewarded();
         });
       return;
     }
