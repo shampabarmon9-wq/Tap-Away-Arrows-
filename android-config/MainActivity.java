@@ -8,5 +8,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(UnityAdsPlugin.class);
         super.onCreate(savedInstanceState);
+        UnityAdsPlugin.ensureSdkInitialized(getApplicationContext(), "800544190", false);
     }
 }
+

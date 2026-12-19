@@ -60,9 +60,9 @@ function getNativeUnityAds(): NativeUnityAdsPlugin | null {
   return null;
 }
 
-const INIT_RETRY_DELAYS_MS = [3000, 6000, 12000, 20000];
-const BANNER_RETRY_DELAYS_MS = [3000, 6000, 10000, 15000, 25000];
-const REWARD_RETRY_DELAYS_MS = [3500, 7000, 14000, 25000];
+const INIT_RETRY_DELAYS_MS = [5000, 10000, 20000, 30000];
+const BANNER_RETRY_DELAYS_MS = [15000, 30000, 45000, 60000];
+const REWARD_RETRY_DELAYS_MS = [10000, 20000, 35000, 60000];
 const REWARD_WAIT_TIMEOUT_MS = 12000;
 const HIDE_BANNER_DEBOUNCE_MS = 220;
 
@@ -181,7 +181,7 @@ function attachGlobalLifecycleListeners() {
         if (!ready) return;
         if (bannerShouldBeVisible && !bannerLoaded) {
           clearBannerRetry();
-          AdManager.forceRefreshBanner();
+          AdManager.showBanner();
         }
         if (!rewardedReady && !rewardedLoading) {
           AdManager.preloadRewarded();
