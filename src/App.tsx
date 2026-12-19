@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { SaveData, LevelData } from './types';
 import { getTodayKey, loadData, resetData, saveData } from './lib/Storage';
 import { audio } from './lib/Audio';
@@ -41,6 +41,7 @@ export default function App() {
   const [showDailySpin, setShowDailySpin] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const prewarmedRef = useRef<{ level: number; data: LevelData } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -108,11 +109,32 @@ export default function App() {
     });
   }, []);
 
+  // Pre-generate the player's current level in the background so tapping Play is instant (0ms)
+  useEffect(() => {
+    if (!save || screen !== 'home') return;
+    const targetLevel = save.currentLevel;
+    if (prewarmedRef.current?.level === targetLevel) return;
+    const tid = window.setTimeout(() => {
+      if (prewarmedRef.current?.level !== targetLevel) {
+        prewarmedRef.current = {
+          level: targetLevel,
+          data: generateLevel(targetLevel, false),
+        };
+      }
+    }, 120);
+    return () => window.clearTimeout(tid);
+  }, [save, screen]);
+
   const startLevel = useCallback((level: number, daily: boolean = false) => {
     audio.unlock();
     audio.playTap();
     setIsDaily(daily);
-    setCurrentLevelData(generateLevel(level, daily));
+    const cached = !daily && prewarmedRef.current?.level === level ? prewarmedRef.current.data : null;
+    const data = cached ?? generateLevel(level, daily);
+    if (!daily) {
+      prewarmedRef.current = null;
+    }
+    setCurrentLevelData(data);
     setLives(3);
     setShowWinModal(false);
     setShowLoseModal(false);
@@ -258,54 +280,63 @@ export default function App() {
     [save, updateSave, showToast, notifyAdUnavailable]
   );
 
-  const handleClaimDailyLogin = (reward: DailyRewardItem, newStreak: number) => {
-    const today = getTodayKey();
-    audio.playCoin();
-    setSave((prev) => {
-      if (!prev) return prev;
-      const next: SaveData = {
-        ...prev,
-        coins: prev.coins + reward.coins,
-        hints: prev.hints + reward.hints,
-        dailyLogin: {
-          lastClaimDate: today,
-          streak: newStreak,
-        },
-      };
-      saveData(next);
-      return next;
-    });
-    showToast(`Claimed ${reward.label}!`);
-  };
+  const handleClaimDailyLogin = useCallback(
+    (reward: DailyRewardItem, newStreak: number) => {
+      const todayKey = getTodayKey();
+      audio.playCoin();
+      setSave((prev) => {
+        if (!prev) return prev;
+        const next: SaveData = {
+          ...prev,
+          coins: prev.coins + reward.coins,
+          hints: prev.hints + reward.hints,
+          dailyLogin: {
+            lastClaimDate: todayKey,
+            streak: newStreak,
+          },
+        };
+        saveData(next);
+        return next;
+      });
+      showToast(`Claimed ${reward.label}!`);
+    },
+    [showToast]
+  );
 
-  const handleSpinWin = (prize: SpinPrize, usedExtra: boolean) => {
-    const today = getTodayKey();
-    setSave((prev) => {
-      if (!prev) return prev;
-      const extraUsedToday = prev.extraSpinDate === today ? prev.extraSpinsUsed : 0;
-      const next: SaveData = {
-        ...prev,
-        coins: prev.coins + prize.coins,
-        hints: prev.hints + prize.hints,
-        lastSpinDate: usedExtra ? prev.lastSpinDate : today,
-        extraSpinDate: usedExtra ? today : prev.extraSpinDate,
-        extraSpinsUsed: usedExtra ? extraUsedToday + 1 : extraUsedToday,
-      };
-      saveData(next);
-      return next;
-    });
-    showToast(
-      prize.hints > 0
-        ? `Spin won +${prize.hints} Hint${prize.hints > 1 ? 's' : ''}!`
-        : `Spin won +${prize.coins} Coins!`
-    );
-  };
+  const handleSpinWin = useCallback(
+    (prize: SpinPrize, usedExtra: boolean) => {
+      const todayKey = getTodayKey();
+      setSave((prev) => {
+        if (!prev) return prev;
+        const extraUsedToday = prev.extraSpinDate === todayKey ? prev.extraSpinsUsed : 0;
+        const next: SaveData = {
+          ...prev,
+          coins: prev.coins + prize.coins,
+          hints: prev.hints + prize.hints,
+          lastSpinDate: usedExtra ? prev.lastSpinDate : todayKey,
+          extraSpinDate: usedExtra ? todayKey : prev.extraSpinDate,
+          extraSpinsUsed: usedExtra ? extraUsedToday + 1 : extraUsedToday,
+        };
+        saveData(next);
+        return next;
+      });
+      showToast(
+        prize.hints > 0
+          ? `Spin won +${prize.hints} Hint${prize.hints > 1 ? 's' : ''}!`
+          : `Spin won +${prize.coins} Coins!`
+      );
+    },
+    [showToast]
+  );
 
-  const handleWatchAdForSpin = (callback: () => void) => {
-    AdManager.showRewarded(callback, () => {}, notifyAdUnavailable);
-  };
+  const handleWatchAdForSpin = useCallback(
+    (callback: () => void) => {
+      AdManager.showRewarded(callback, () => {}, notifyAdUnavailable);
+    },
+    [notifyAdUnavailable]
+  );
 
-  const handleWatchAdForHint = () => {
+  const handleWatchAdForHint = useCallback(() => {
     AdManager.showRewarded(
       () => {
         setSave((prev) => {
@@ -320,32 +351,71 @@ export default function App() {
       () => {},
       notifyAdUnavailable
     );
-  };
+  }, [notifyAdUnavailable, showToast]);
 
-  const handleResetProgress = () => {
+  const openDailyLogin = useCallback(() => {
+    setShowDailyLogin(true);
+    audio.playTap();
+  }, []);
+
+  const closeDailyLogin = useCallback(() => {
+    setShowDailyLogin(false);
+  }, []);
+
+  const openDailySpin = useCallback(() => {
+    setShowDailySpin(true);
+    audio.playTap();
+  }, []);
+
+  const closeDailySpin = useCallback(() => {
+    setShowDailySpin(false);
+  }, []);
+
+  const openSettings = useCallback(() => {
+    setScreen('settings');
+    audio.playTap();
+  }, []);
+
+  const openShop = useCallback(() => {
+    setScreen('shop');
+    audio.playTap();
+  }, []);
+
+  const goHome = useCallback(() => {
+    setScreen('home');
+    audio.playTap();
+  }, []);
+
+  const handleResetProgress = useCallback(() => {
     const fresh = resetData();
+    prewarmedRef.current = null;
     setSave(fresh);
     setConfirmReset(false);
     audio.setEnabled(fresh.settings.sound);
     showToast('Progress reset to Level 1 & 0 coins');
-  };
-
-  if (!save) return null;
+  }, [showToast]);
 
   const today = getTodayKey();
-  const loginStatus = getDailyLoginStatus(save.dailyLogin);
+  const loginStatus = useMemo(
+    () => (save ? getDailyLoginStatus(save.dailyLogin) : null),
+    [save?.dailyLogin, today]
+  );
+  const nextMeta = useMemo(
+    () => (save ? getLevelMeta(save.currentLevel, false) : null),
+    [save?.currentLevel]
+  );
+
+  if (!save || !loginStatus || !nextMeta) return null;
+
   const freeSpinAvailable = save.lastSpinDate !== today;
   const extraSpinsUsed = save.extraSpinDate === today ? save.extraSpinsUsed : 0;
   const extraSpinsLeft = Math.max(0, MAX_EXTRA_SPINS_PER_DAY - extraSpinsUsed);
-  const nextMeta = getLevelMeta(save.currentLevel, false);
-  const dailyMeta = getLevelMeta(1, true);
-  const dailyCompleted = save.lastDailyChallengeDate === today;
 
   return (
     <div className="w-full h-dvh bg-[#F3F6FB] text-slate-900 font-sans overflow-hidden flex flex-col relative">
       {/* Global toast */}
       {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[110] bg-slate-900 text-white text-sm font-semibold px-4 py-2.5 rounded-2xl shadow-xl whitespace-nowrap modal-pop">
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[110] bg-slate-900 text-white text-sm font-semibold px-4 py-2.5 rounded-2xl shadow-lg whitespace-nowrap">
           {toast}
         </div>
       )}
@@ -399,12 +469,9 @@ export default function App() {
             <header className="pt-safe pb-2 px-safe shrink-0">
               <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
                 <button
-                  onClick={() => {
-                    setScreen('settings');
-                    audio.playTap();
-                  }}
+                  onClick={openSettings}
                   aria-label="Settings"
-                  className="w-11 h-11 rounded-full bg-white border border-slate-200/90 border-b-[3px] border-b-slate-300 shadow-sm text-slate-700 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
+                  className="w-11 h-11 rounded-full bg-white border border-slate-200/90 border-b-[3px] border-b-slate-300 text-slate-700 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
                 >
                   <Settings size={20} />
                 </button>
@@ -412,29 +479,23 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   {/* Daily Login Icon Button */}
                   <button
-                    onClick={() => {
-                      setShowDailyLogin(true);
-                      audio.playTap();
-                    }}
+                    onClick={openDailyLogin}
                     aria-label="Daily Login"
                     title="Daily Login"
-                    className="relative w-11 h-11 rounded-full bg-white border border-blue-200/90 border-b-[3px] border-b-blue-300 shadow-sm text-blue-600 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
+                    className="relative w-11 h-11 rounded-full bg-white border border-blue-200/90 border-b-[3px] border-b-blue-300 text-blue-600 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
                   >
                     <Calendar size={20} />
                     {!loginStatus.claimedToday && (
-                      <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-white shadow-sm" />
+                      <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-white" />
                     )}
                   </button>
 
                   {/* Lucky Spin Side Icon Button */}
                   <button
-                    onClick={() => {
-                      setShowDailySpin(true);
-                      audio.playTap();
-                    }}
+                    onClick={openDailySpin}
                     aria-label="Lucky Spin"
                     title="Lucky Spin"
-                    className="relative w-11 h-11 rounded-full bg-white border border-amber-200 border-b-[3px] border-b-amber-300 shadow-sm flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
+                    className="relative w-11 h-11 rounded-full bg-white border border-amber-200 border-b-[3px] border-b-amber-300 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
                   >
                     <svg viewBox="0 0 36 36" className="w-7 h-7" aria-hidden="true">
                       <circle cx="18" cy="18" r="15" fill="#1E293B" />
@@ -448,12 +509,12 @@ export default function App() {
                       <path d="M18 1 L15 6 L21 6 Z" fill="#0F172A" />
                     </svg>
                     {freeSpinAvailable && (
-                      <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white shadow-sm" />
+                      <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white" />
                     )}
                   </button>
 
                   {/* Upgraded Glossy Coin Counter */}
-                  <div className="flex items-center gap-1.5 bg-white border border-amber-200/90 border-b-[3px] border-b-amber-300 pl-2 pr-3.5 py-1.5 rounded-full shadow-sm text-base font-display font-extrabold text-slate-900 tabular-nums">
+                  <div className="flex items-center gap-1.5 bg-white border border-amber-200/90 border-b-[3px] border-b-amber-300 pl-2 pr-3.5 py-1.5 rounded-full text-base font-display font-extrabold text-slate-900 tabular-nums">
                     <CoinIcon size={24} />
                     <span>{save.coins}</span>
                   </div>
@@ -527,7 +588,7 @@ export default function App() {
               <div className="w-full max-w-[300px] flex flex-col gap-3.5">
                 <button
                   onClick={() => startLevel(save.currentLevel, false)}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-blue-500 via-blue-600 to-blue-700 border-b-[5px] border-blue-900 text-white font-display text-xl font-extrabold shadow-[0_10px_20px_rgba(37,99,235,0.32),inset_0_2px_1px_rgba(255,255,255,0.35)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
+                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-blue-500 via-blue-600 to-blue-700 border-b-[5px] border-blue-900 text-white font-display text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
                   <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/25" />
                   <Play size={22} className="fill-white relative z-10" />
@@ -536,7 +597,7 @@ export default function App() {
 
                 <button
                   onClick={() => startLevel(1, true)}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-amber-400 via-orange-500 to-orange-600 border-b-[5px] border-orange-800 text-white font-display text-xl font-extrabold shadow-[0_10px_20px_rgba(234,88,12,0.28),inset_0_2px_1px_rgba(255,255,255,0.38)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
+                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-amber-400 via-orange-500 to-orange-600 border-b-[5px] border-orange-800 text-white font-display text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
                   <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/25" />
                   <Trophy size={21} className="relative z-10 shrink-0" />
@@ -544,11 +605,8 @@ export default function App() {
                 </button>
 
                 <button
-                  onClick={() => {
-                    setScreen('shop');
-                    audio.playTap();
-                  }}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-b-[5px] border-slate-950 text-white font-display text-xl font-extrabold shadow-[0_10px_20px_rgba(15,23,42,0.3),inset_0_2px_1px_rgba(255,255,255,0.22)] flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
+                  onClick={openShop}
+                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-b-[5px] border-slate-950 text-white font-display text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
                   <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/15" />
                   <Palette size={21} className="relative z-10 shrink-0 text-amber-300" />
@@ -565,7 +623,7 @@ export default function App() {
             save={save}
             onUpdateSave={updateSave}
             onWatchAdForHint={handleWatchAdForHint}
-            onBack={() => setScreen('home')}
+            onBack={goHome}
           />
         )}
 
@@ -575,12 +633,9 @@ export default function App() {
             <header className="bg-white border-b border-slate-200/80 pt-safe pb-4 px-safe shrink-0">
               <div className="max-w-lg mx-auto flex items-center gap-3">
                 <button
-                  onClick={() => {
-                    audio.playTap();
-                    setScreen('home');
-                  }}
+                  onClick={goHome}
                   aria-label="Back to home"
-                  className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center hover:bg-slate-200 active:scale-95 transition-transform"
+                  className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center active:scale-95 transition-transform"
                 >
                   <ArrowLeft size={22} />
                 </button>
@@ -645,7 +700,7 @@ export default function App() {
                   </div>
                   <button
                     onClick={() => setConfirmReset(true)}
-                    className="min-h-[42px] px-4 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 text-sm font-bold flex items-center gap-1.5 active:scale-95 transition-all shrink-0"
+                    className="min-h-[42px] px-4 rounded-xl bg-rose-50 text-rose-600 text-sm font-bold flex items-center gap-1.5 active:scale-95 transition-transform shrink-0"
                   >
                     <Trash2 size={15} />
                     <span>Reset</span>
@@ -656,12 +711,12 @@ export default function App() {
 
             {confirmReset && (
               <div
-                className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4 backdrop-fade"
+                className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4"
                 onClick={() => setConfirmReset(false)}
               >
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl modal-pop"
+                  className="w-full max-w-sm bg-white rounded-3xl p-6 border border-slate-200"
                 >
                   <h3 className="font-display text-xl font-bold text-slate-900 mb-2">
                     Reset all progress?
@@ -696,12 +751,9 @@ export default function App() {
             <header className="pt-safe pb-2 px-safe shrink-0">
               <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
                 <button
-                  onClick={() => {
-                    audio.playTap();
-                    setScreen('home');
-                  }}
+                  onClick={goHome}
                   aria-label="Back to home"
-                  className="w-11 h-11 rounded-2xl bg-white border border-slate-200/80 shadow-sm text-slate-700 flex items-center justify-center active:scale-95 transition-transform shrink-0"
+                  className="w-11 h-11 rounded-2xl bg-white border border-slate-200/80 text-slate-700 flex items-center justify-center active:scale-95 transition-transform shrink-0"
                 >
                   <ArrowLeft size={22} />
                 </button>
@@ -763,8 +815,8 @@ export default function App() {
 
             {/* Win & Lose Modals */}
             {showWinModal && (
-              <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5 backdrop-fade">
-                <div className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center shadow-2xl border border-slate-200 modal-pop">
+              <div className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-5">
+                <div className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center border border-slate-200">
                   <div className="flex items-center gap-2 mb-4">
                     <Star size={34} className="text-amber-400 fill-amber-400" />
                     <Star size={44} className="text-amber-400 fill-amber-400 -mt-3" />
@@ -804,8 +856,8 @@ export default function App() {
             )}
 
             {showLoseModal && (
-              <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5 backdrop-fade">
-                <div className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center shadow-2xl border border-slate-200 modal-pop">
+              <div className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-5">
+                <div className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center border border-slate-200">
                   <div className="w-18 h-18 bg-rose-50 rounded-2xl flex items-center justify-center mb-4">
                     <Heart size={36} className="text-rose-500 fill-rose-500" />
                   </div>
@@ -847,23 +899,21 @@ export default function App() {
       {/* Persistent Banner Ad across Home & Gameplay (never unmounts on screen switch!) */}
       {(screen === 'home' || screen === 'gameplay') && <BannerAd />}
 
-      {/* Home Modals */}
-      {showDailyLogin && (
-        <DailyLoginModal
-          dailyLogin={save.dailyLogin}
-          onClaim={handleClaimDailyLogin}
-          onClose={() => setShowDailyLogin(false)}
-        />
-      )}
-      {showDailySpin && (
-        <DailySpinModal
-          freeSpinAvailable={freeSpinAvailable}
-          extraSpinsLeft={extraSpinsLeft}
-          onWinPrize={handleSpinWin}
-          onWatchAdForSpin={handleWatchAdForSpin}
-          onClose={() => setShowDailySpin(false)}
-        />
-      )}
+      {/* Pre-mounted Home Modals for instant 0ms open on Android */}
+      <DailyLoginModal
+        isOpen={showDailyLogin}
+        dailyLogin={save.dailyLogin}
+        onClaim={handleClaimDailyLogin}
+        onClose={closeDailyLogin}
+      />
+      <DailySpinModal
+        isOpen={showDailySpin}
+        freeSpinAvailable={freeSpinAvailable}
+        extraSpinsLeft={extraSpinsLeft}
+        onWinPrize={handleSpinWin}
+        onWatchAdForSpin={handleWatchAdForSpin}
+        onClose={closeDailySpin}
+      />
     </div>
   );
 }

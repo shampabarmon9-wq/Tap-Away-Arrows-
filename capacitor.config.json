@@ -9,10 +9,10 @@
     "backgroundColor": "#F3F6FB"
   },
   "plugins": {
-    "AdMob": {
-      "appId": "ca-app-pub-9567195109385294~3420815657",
-      "rewardedAdId": "ca-app-pub-9567195109385294/5310969053",
-      "bannerAdId": "ca-app-pub-9567195109385294/5442317647"
+    "UnityAds": {
+      "gameId": "800544190",
+      "rewardedAdId": "BP_Rewarded_Android",
+      "bannerAdId": "BP_Banner_Android"
     }
   }
 }

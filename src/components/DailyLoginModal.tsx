@@ -43,12 +43,13 @@ export function getDailyLoginStatus(dailyLogin: DailyLoginState) {
 }
 
 interface Props {
+  isOpen: boolean;
   dailyLogin: DailyLoginState;
   onClaim: (reward: DailyRewardItem, newStreak: number) => void;
   onClose: () => void;
 }
 
-export const DailyLoginModal: React.FC<Props> = ({ dailyLogin, onClaim, onClose }) => {
+export const DailyLoginModal: React.FC<Props> = React.memo(({ isOpen, dailyLogin, onClaim, onClose }) => {
   const { claimedToday, activeDay, completedDays, reward } = getDailyLoginStatus(dailyLogin);
   const day7 = DAILY_REWARDS[6];
   const day7Claimed = day7.day <= completedDays;
@@ -56,12 +57,13 @@ export const DailyLoginModal: React.FC<Props> = ({ dailyLogin, onClaim, onClose 
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/82 items-center justify-center p-4"
+      style={{ display: isOpen ? 'flex' : 'none', contain: 'layout paint' }}
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[380px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 relative bg-[#0F172A]"
+        className="w-full max-w-[380px] rounded-[34px] p-6 border border-amber-400/45 relative bg-[#0F172A]"
       >
         {/* Header */}
         <div className="flex items-start justify-between mb-5 relative z-10">
@@ -131,7 +133,7 @@ export const DailyLoginModal: React.FC<Props> = ({ dailyLogin, onClaim, onClose 
                     isClaimed
                       ? 'bg-emerald-500/25'
                       : isToday
-                      ? 'bg-amber-400/25 ring-1 ring-amber-300/60'
+                      ? 'bg-amber-400/25 border border-amber-300/60'
                       : 'bg-white/10'
                   }`}
                 >
@@ -214,4 +216,4 @@ export const DailyLoginModal: React.FC<Props> = ({ dailyLogin, onClaim, onClose 
       </div>
     </div>
   );
-};
+});

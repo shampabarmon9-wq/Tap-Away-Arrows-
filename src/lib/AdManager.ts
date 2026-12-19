@@ -1,31 +1,18 @@
-export interface BannerSizeInfo {
-  width: number;
-  height: number;
-}
-
 interface PluginListenerHandle {
   remove: () => Promise<void>;
 }
 
-type BannerSizeOption = 'BANNER' | 'ADAPTIVE_BANNER';
-
-interface NativeAdMobPlugin {
-  initialize?: (opts: { initializeForTesting?: boolean }) => Promise<void>;
+interface NativeUnityAdsPlugin {
+  initialize?: (opts: { gameId: string; testMode?: boolean }) => Promise<{ initialized?: boolean }>;
   showBanner?: (opts: {
-    adId: string;
-    position?: 'TOP_CENTER' | 'CENTER' | 'BOTTOM_CENTER';
-    adSize?: BannerSizeOption;
-    margin?: number;
-    isTesting?: boolean;
-  }) => Promise<void>;
-  resumeBanner?: () => Promise<void>;
+    placementId: string;
+    width?: number;
+    height?: number;
+  }) => Promise<{ requested?: boolean; height?: number }>;
   hideBanner?: () => Promise<void>;
   removeBanner?: () => Promise<void>;
-  prepareRewardVideoAd?: (opts: {
-    adId: string;
-    isTesting?: boolean;
-  }) => Promise<unknown>;
-  showRewardVideoAd?: () => Promise<{ type?: string; amount?: number } | void>;
+  loadRewarded?: (opts: { placementId: string }) => Promise<{ loaded?: boolean; loading?: boolean }>;
+  showRewarded?: (opts: { placementId: string }) => Promise<{ rewarded?: boolean; state?: string }>;
   addListener?: (
     eventName: string,
     listenerFunc: (info: unknown) => void
@@ -34,33 +21,33 @@ interface NativeAdMobPlugin {
 
 interface CapacitorBridge {
   isNativePlatform?: () => boolean;
-  Plugins?: { AdMob?: NativeAdMobPlugin };
+  Plugins?: { UnityAds?: NativeUnityAdsPlugin };
   registerPlugin?: <T>(name: string) => T;
 }
 
-let cachedRegisteredAdMob: NativeAdMobPlugin | null = null;
+let cachedRegisteredUnity: NativeUnityAdsPlugin | null = null;
 
-function getNativeAdMob(): NativeAdMobPlugin | null {
+function getNativeUnityAds(): NativeUnityAdsPlugin | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as {
     Capacitor?: CapacitorBridge;
-    AdMob?: NativeAdMobPlugin;
+    UnityAds?: NativeUnityAdsPlugin;
   };
-  if (w.Capacitor?.Plugins?.AdMob) return w.Capacitor.Plugins.AdMob;
-  if (w.AdMob) return w.AdMob;
+  if (w.Capacitor?.Plugins?.UnityAds) return w.Capacitor.Plugins.UnityAds;
+  if (w.UnityAds) return w.UnityAds;
   if (
     w.Capacitor &&
     typeof w.Capacitor.registerPlugin === 'function' &&
     (typeof w.Capacitor.isNativePlatform !== 'function' || w.Capacitor.isNativePlatform())
   ) {
-    if (!cachedRegisteredAdMob) {
+    if (!cachedRegisteredUnity) {
       try {
-        cachedRegisteredAdMob = w.Capacitor.registerPlugin<NativeAdMobPlugin>('AdMob');
+        cachedRegisteredUnity = w.Capacitor.registerPlugin<NativeUnityAdsPlugin>('UnityAds');
       } catch {
         return null;
       }
     }
-    return cachedRegisteredAdMob;
+    return cachedRegisteredUnity;
   }
   return null;
 }
@@ -74,8 +61,7 @@ let initPromise: Promise<boolean> | null = null;
 let listenersAttached = false;
 let globalEventsAttached = false;
 
-// Banner state (serialized queue + debounced hide prevents StrictMode & screen-switch flaps)
-let bannerCreated = false;
+// Banner state (serialized queue + debounced hide prevents flicker on quick switches)
 let bannerVisible = false;
 let bannerShouldBeVisible = false;
 let bannerLoaded = false;
@@ -83,8 +69,7 @@ let bannerRetryCount = 0;
 let bannerRetryTimer: number | null = null;
 let bannerHideTimer: number | null = null;
 let bannerQueue: Promise<void> = Promise.resolve();
-let bannerHeightPx = 60;
-let currentBannerSize: BannerSizeOption = 'BANNER';
+let bannerHeightPx = 58;
 const bannerHeightListeners = new Set<(h: number) => void>();
 const bannerStateListeners = new Set<(loaded: boolean) => void>();
 
@@ -118,7 +103,7 @@ function clearRewardRetry() {
 }
 
 function notifyBannerHeight(h: number) {
-  const clamped = Math.max(52, Math.min(110, Math.round(h)));
+  const clamped = Math.max(52, Math.min(100, Math.round(h)));
   if (clamped === bannerHeightPx) return;
   bannerHeightPx = clamped;
   bannerHeightListeners.forEach((cb) => cb(clamped));
@@ -163,46 +148,48 @@ function attachGlobalLifecycleListeners() {
   });
 }
 
-function attachListeners(admob: NativeAdMobPlugin) {
-  if (listenersAttached || !admob.addListener) return;
+function attachListeners(unity: NativeUnityAdsPlugin) {
+  if (listenersAttached || !unity.addListener) return;
   listenersAttached = true;
 
   try {
-    admob.addListener('bannerAdLoaded', () => {
+    unity.addListener('bannerLoaded', (info) => {
+      const data = info as { height?: number } | null;
+      if (data && typeof data.height === 'number' && data.height > 0) {
+        notifyBannerHeight(data.height + 8);
+      }
       notifyBannerLoaded(true);
       bannerRetryCount = 0;
       clearBannerRetry();
     });
 
-    admob.addListener('bannerAdSizeChanged', (info) => {
-      const size = info as Partial<BannerSizeInfo> | null;
-      if (size && typeof size.height === 'number' && size.height > 0) {
-        notifyBannerHeight(size.height + 6);
-        notifyBannerLoaded(true);
+    unity.addListener('bannerShown', (info) => {
+      const data = info as { height?: number } | null;
+      if (data && typeof data.height === 'number' && data.height > 0) {
+        notifyBannerHeight(data.height + 8);
       }
+      notifyBannerLoaded(true);
     });
 
-    admob.addListener('bannerAdFailedToLoad', () => {
+    unity.addListener('bannerFailedToLoad', () => {
       notifyBannerLoaded(false);
-      // Alternate between BANNER (320x50) and ADAPTIVE_BANNER on retry for maximum Android fill rate
-      currentBannerSize = currentBannerSize === 'BANNER' ? 'ADAPTIVE_BANNER' : 'BANNER';
       scheduleBannerRetry();
     });
 
-    admob.addListener('onRewardedVideoAdLoaded', () => {
+    unity.addListener('rewardedLoaded', () => {
       rewardedReady = true;
       rewardedLoading = false;
       rewardedRetryCount = 0;
       clearRewardRetry();
     });
 
-    admob.addListener('onRewardedVideoAdFailedToLoad', () => {
+    unity.addListener('rewardedFailedToLoad', () => {
       rewardedReady = false;
       rewardedLoading = false;
       scheduleRewardedRetry();
     });
 
-    admob.addListener('onRewardedVideoAdDismissed', () => {
+    unity.addListener('rewardedDismissed', () => {
       rewardedReady = false;
       showingRewarded = false;
       AdManager.preloadRewarded();
@@ -212,20 +199,12 @@ function attachListeners(admob: NativeAdMobPlugin) {
   }
 }
 
-async function createAndShowBanner(admob: NativeAdMobPlugin) {
-  if (bannerCreated && admob.removeBanner) {
-    await admob.removeBanner().catch(() => {});
-    bannerCreated = false;
-    bannerVisible = false;
-  }
-  await admob.showBanner?.({
-    adId: AdManager.config.bannerAdId,
-    position: 'BOTTOM_CENTER',
-    adSize: currentBannerSize,
-    margin: 0,
-    isTesting: false,
+async function requestShowBanner(unity: NativeUnityAdsPlugin) {
+  await unity.showBanner?.({
+    placementId: AdManager.config.bannerAdId,
+    width: 320,
+    height: 50,
   });
-  bannerCreated = true;
   bannerVisible = true;
 }
 
@@ -237,14 +216,12 @@ function scheduleBannerRetry() {
   bannerRetryTimer = window.setTimeout(() => {
     bannerRetryTimer = null;
     if (bannerShouldBeVisible && !bannerLoaded) {
-      enqueueBannerOp(async (admob) => {
+      enqueueBannerOp(async (unity) => {
         if (!bannerShouldBeVisible) return;
         try {
-          await createAndShowBanner(admob);
+          await requestShowBanner(unity);
         } catch {
-          bannerCreated = false;
           bannerVisible = false;
-          currentBannerSize = currentBannerSize === 'BANNER' ? 'ADAPTIVE_BANNER' : 'BANNER';
           scheduleBannerRetry();
         }
       });
@@ -265,13 +242,16 @@ function scheduleRewardedRetry() {
 
 function ensureInitialized(): Promise<boolean> {
   if (initPromise) return initPromise;
-  const admob = getNativeAdMob();
-  if (!admob?.initialize) {
+  const unity = getNativeUnityAds();
+  if (!unity?.initialize) {
     return Promise.resolve(false);
   }
-  attachListeners(admob);
-  initPromise = admob
-    .initialize({ initializeForTesting: false })
+  attachListeners(unity);
+  initPromise = unity
+    .initialize({
+      gameId: AdManager.config.appId,
+      testMode: false,
+    })
     .then(() => true)
     .catch(() => {
       initPromise = null;
@@ -280,14 +260,14 @@ function ensureInitialized(): Promise<boolean> {
   return initPromise;
 }
 
-function enqueueBannerOp(op: (admob: NativeAdMobPlugin) => Promise<void>) {
+function enqueueBannerOp(op: (unity: NativeUnityAdsPlugin) => Promise<void>) {
   bannerQueue = bannerQueue
     .then(async () => {
-      const admob = getNativeAdMob();
-      if (!admob) return;
+      const unity = getNativeUnityAds();
+      if (!unity) return;
       const ready = await ensureInitialized();
       if (!ready) return;
-      await op(admob);
+      await op(unity);
     })
     .catch(() => {});
 }
@@ -295,12 +275,12 @@ function enqueueBannerOp(op: (admob: NativeAdMobPlugin) => Promise<void>) {
 export const AdManager = {
   packageName: 'com.tapawayarrows.game',
   config: {
-    appId: 'ca-app-pub-9567195109385294~3420815657',
-    rewardedAdId: 'ca-app-pub-9567195109385294/5310969053',
-    bannerAdId: 'ca-app-pub-9567195109385294/5442317647',
+    appId: '800544190',
+    rewardedAdId: 'BP_Rewarded_Android',
+    bannerAdId: 'BP_Banner_Android',
   },
 
-  isNative: () => Boolean(getNativeAdMob()?.showBanner),
+  isNative: () => Boolean(getNativeUnityAds()?.showBanner),
 
   getBannerHeight: () => bannerHeightPx,
 
@@ -324,8 +304,8 @@ export const AdManager = {
 
   init: () => {
     attachGlobalLifecycleListeners();
-    const admob = getNativeAdMob();
-    if (!admob) return;
+    const unity = getNativeUnityAds();
+    if (!unity) return;
     ensureInitialized().then((ready) => {
       if (!ready) return;
       AdManager.preloadRewarded();
@@ -338,21 +318,12 @@ export const AdManager = {
   showBanner: () => {
     clearBannerHide();
     bannerShouldBeVisible = true;
-    enqueueBannerOp(async (admob) => {
+    enqueueBannerOp(async (unity) => {
       if (!bannerShouldBeVisible) return;
       try {
-        if (bannerCreated && bannerLoaded && admob.resumeBanner) {
-          if (!bannerVisible) {
-            await admob.resumeBanner();
-            bannerVisible = true;
-          }
-          return;
-        }
-        await createAndShowBanner(admob);
+        await requestShowBanner(unity);
       } catch {
-        bannerCreated = false;
         bannerVisible = false;
-        currentBannerSize = currentBannerSize === 'BANNER' ? 'ADAPTIVE_BANNER' : 'BANNER';
         scheduleBannerRetry();
       }
     });
@@ -362,12 +333,12 @@ export const AdManager = {
     clearBannerHide();
     clearBannerRetry();
     bannerShouldBeVisible = true;
-    enqueueBannerOp(async (admob) => {
+    enqueueBannerOp(async (unity) => {
       if (!bannerShouldBeVisible) return;
       try {
-        await createAndShowBanner(admob);
+        await unity.removeBanner?.().catch(() => {});
+        await requestShowBanner(unity);
       } catch {
-        bannerCreated = false;
         bannerVisible = false;
         scheduleBannerRetry();
       }
@@ -376,15 +347,14 @@ export const AdManager = {
 
   hideBanner: () => {
     clearBannerHide();
-    // Debounce hides so React StrictMode & quick screen switches never flicker/kill the banner
     bannerHideTimer = window.setTimeout(() => {
       bannerHideTimer = null;
       bannerShouldBeVisible = false;
       clearBannerRetry();
-      enqueueBannerOp(async (admob) => {
+      enqueueBannerOp(async (unity) => {
         if (bannerShouldBeVisible) return;
-        if (bannerCreated && bannerVisible && admob.hideBanner) {
-          await admob.hideBanner().catch(() => {});
+        if (bannerVisible && unity.hideBanner) {
+          await unity.hideBanner().catch(() => {});
           bannerVisible = false;
         }
       });
@@ -392,8 +362,8 @@ export const AdManager = {
   },
 
   preloadRewarded: (): Promise<boolean> => {
-    const admob = getNativeAdMob();
-    if (!admob?.prepareRewardVideoAd) return Promise.resolve(false);
+    const unity = getNativeUnityAds();
+    if (!unity?.loadRewarded) return Promise.resolve(false);
     if (rewardedReady) return Promise.resolve(true);
     if (rewardedLoading && rewardedLoadPromise) return rewardedLoadPromise;
 
@@ -401,20 +371,20 @@ export const AdManager = {
     rewardedLoading = true;
     rewardedLoadPromise = ensureInitialized()
       .then((ready) => {
-        if (!ready || !admob.prepareRewardVideoAd) {
+        if (!ready || !unity.loadRewarded) {
           rewardedLoading = false;
           return false;
         }
-        return admob
-          .prepareRewardVideoAd({
-            adId: AdManager.config.rewardedAdId,
-            isTesting: false,
-          })
-          .then(() => {
-            rewardedReady = true;
-            rewardedLoading = false;
-            rewardedRetryCount = 0;
-            return true;
+        return unity
+          .loadRewarded({ placementId: AdManager.config.rewardedAdId })
+          .then((res) => {
+            if (res?.loaded) {
+              rewardedReady = true;
+              rewardedLoading = false;
+              rewardedRetryCount = 0;
+              return true;
+            }
+            return false;
           })
           .catch(() => {
             rewardedReady = false;
@@ -440,22 +410,24 @@ export const AdManager = {
     onComplete: () => void,
     onUnavailable?: () => void
   ) => {
-    const admob = getNativeAdMob();
-    if (admob?.prepareRewardVideoAd && admob?.showRewardVideoAd) {
+    const unity = getNativeUnityAds();
+    if (unity?.loadRewarded && unity?.showRewarded) {
       if (showingRewarded) return;
       showingRewarded = true;
 
       const present = () => {
-        let earned = false;
         rewardedReady = false;
-        admob
-          .showRewardVideoAd!()
-          .then(() => {
-            earned = true;
-            onReward();
+        unity
+          .showRewarded!({ placementId: AdManager.config.rewardedAdId })
+          .then((res) => {
+            if (res?.rewarded) {
+              onReward();
+            } else {
+              onUnavailable?.();
+            }
           })
           .catch(() => {
-            if (!earned) onUnavailable?.();
+            onUnavailable?.();
           })
           .finally(() => {
             showingRewarded = false;

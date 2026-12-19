@@ -68,8 +68,8 @@ jobs:
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Install Capacitor & AdMob plugin for Android
-        run: npm install --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/admob@6
+      - name: Install Capacitor for Android
+        run: npm install --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
       - name: Build web app
         run: |
@@ -82,11 +82,30 @@ jobs:
           npx cap add android
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
 
-      - name: Apply Android XML config & AdMob App ID
+      - name: Apply Android XML config & Unity Ads SDK
         run: |
           cp android-config/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp android-config/strings.xml android/app/src/main/res/values/strings.xml
           cp android-config/colors.xml android/app/src/main/res/values/colors.xml
+          mkdir -p android/app/src/main/java/com/tapawayarrows/game
+          cp android-config/MainActivity.java android/app/src/main/java/com/tapawayarrows/game/MainActivity.java
+          cp android-config/UnityAdsPlugin.java android/app/src/main/java/com/tapawayarrows/game/UnityAdsPlugin.java
+
+          # Inject Unity Ads Android SDK cleanly into android/app/build.gradle
+          node <<'EOF'
+          const fs = require('fs');
+          const p = 'android/app/build.gradle';
+          let txt = fs.readFileSync(p, 'utf8');
+          if (!txt.includes('com.unity3d.ads:unity-ads')) {
+            txt = txt.replace(
+              /dependencies\s*\{/,
+              "dependencies {\n    implementation 'com.unity3d.ads:unity-ads:4.12.5'"
+            );
+            fs.writeFileSync(p, txt);
+          }
+          EOF
+          grep -n "unity-ads" android/app/build.gradle
+
           cat <<'EOF' > android/app/src/main/res/values/ic_launcher_background.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -103,11 +122,11 @@ jobs:
             cp public/pwa-512x512.png "android/app/src/main/res/${dir}/ic_launcher_foreground.png"
           done
 
-      - name: Sync web assets & plugins to Android
+      - name: Sync web assets to Android
         run: |
           npx cap sync android
-          cat android/app/src/main/assets/capacitor.plugins.json
-          grep -q "AdMob" android/app/src/main/assets/capacitor.plugins.json
+          test -f android/app/src/main/java/com/tapawayarrows/game/UnityAdsPlugin.java
+          grep -q "UnityAdsPlugin" android/app/src/main/java/com/tapawayarrows/game/MainActivity.java
 
       - name: Build Debug APK with Gradle
         working-directory: android

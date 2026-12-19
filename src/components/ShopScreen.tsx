@@ -105,7 +105,7 @@ interface Props {
   onBack: () => void;
 }
 
-export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHint, onBack }) => {
+export const ShopScreen: React.FC<Props> = React.memo(({ save, onUpdateSave, onWatchAdForHint, onBack }) => {
   const [tab, setTab] = useState<'colors' | 'hints'>('colors');
   const [category, setCategory] = useState<'All' | ArrowColorCategory>('All');
   const [previewId, setPreviewId] = useState<string>(save.selectedColor || '#1E293B');
@@ -164,7 +164,7 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                 onBack();
               }}
               aria-label="Back to home"
-              className="w-11 h-11 rounded-full bg-slate-100 border border-slate-200 border-b-[3px] border-b-slate-300 text-slate-700 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-all"
+              className="w-11 h-11 rounded-full bg-slate-100 border border-slate-200 border-b-[3px] border-b-slate-300 text-slate-700 flex items-center justify-center active:translate-y-[1px] active:border-b-2 transition-transform"
             >
               <ArrowLeft size={21} />
             </button>
@@ -196,10 +196,10 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                 audio.playTap();
                 setTab('colors');
               }}
-              className={`px-5 py-2 text-sm font-display font-bold rounded-full transition-all whitespace-nowrap shrink-0 ${
+              className={`px-5 py-2 text-sm font-display font-bold rounded-full transition-colors whitespace-nowrap shrink-0 ${
                 tab === 'colors'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600'
               }`}
             >
               Arrow Colors
@@ -209,10 +209,10 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                 audio.playTap();
                 setTab('hints');
               }}
-              className={`px-5 py-2 text-sm font-display font-bold rounded-full transition-all whitespace-nowrap shrink-0 ${
+              className={`px-5 py-2 text-sm font-display font-bold rounded-full transition-colors whitespace-nowrap shrink-0 ${
                 tab === 'hints'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600'
               }`}
             >
               Hints & Boosts
@@ -234,7 +234,7 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
             <div className="space-y-4">
               {/* Live Featured Arrow Color Preview Stage */}
               <div
-                className={`rounded-3xl p-4 sm:p-5 border shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 transition-colors ${
+                className={`rounded-3xl p-4 sm:p-5 border flex flex-col sm:flex-row items-center justify-between gap-4 ${
                   previewItem.darkStage
                     ? 'bg-slate-900 border-slate-800 text-white'
                     : 'bg-white border-slate-200/90 text-slate-900'
@@ -262,15 +262,15 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                 <button
                   onClick={() => handleAction(previewItem)}
                   disabled={previewSelected}
-                  className={`min-h-[48px] px-6 rounded-full font-display font-extrabold text-sm flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all active:translate-y-[1px] tabular-nums ${
+                  className={`min-h-[48px] px-6 rounded-full font-display font-extrabold text-sm flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-transform active:translate-y-[1px] tabular-nums ${
                     previewSelected
                       ? previewItem.darkStage
                         ? 'bg-white/15 text-white cursor-default'
                         : 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
                       : previewUnlocked
-                      ? 'bg-blue-600 text-white border-b-[4px] border-blue-800 shadow-md shadow-blue-600/25'
+                      ? 'bg-blue-600 text-white border-b-[4px] border-blue-800'
                       : previewAffordable
-                      ? 'bg-gradient-to-b from-amber-400 to-orange-500 text-white border-b-[4px] border-orange-700 shadow-md shadow-amber-500/25'
+                      ? 'bg-gradient-to-b from-amber-400 to-orange-500 text-white border-b-[4px] border-orange-700'
                       : previewItem.darkStage
                       ? 'bg-slate-800 text-slate-400 border border-slate-700'
                       : 'bg-slate-100 text-slate-400 border border-slate-200'
@@ -301,10 +301,10 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                       audio.playTap();
                       setCategory(cat);
                     }}
-                    className={`px-4 py-1.5 rounded-full text-xs font-display font-bold border transition-all whitespace-nowrap shrink-0 ${
+                    className={`px-4 py-1.5 rounded-full text-xs font-display font-bold border transition-colors whitespace-nowrap shrink-0 ${
                       category === cat
-                        ? 'bg-slate-900 border-slate-900 text-white shadow-sm'
-                        : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                        ? 'bg-slate-900 border-slate-900 text-white'
+                        : 'bg-white border-slate-200 text-slate-600'
                     }`}
                   >
                     {cat}
@@ -327,9 +327,10 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                         audio.playTap();
                         setPreviewId(item.id);
                       }}
-                      className={`cursor-pointer bg-white rounded-3xl p-3 flex flex-col items-center border-2 active:scale-[0.98] ${
+                      style={{ contentVisibility: 'auto', containIntrinsicSize: '184px' }}
+                      className={`cursor-pointer bg-white rounded-3xl p-3 flex flex-col items-center border-2 active:scale-[0.98] transition-transform ${
                         isSelected
-                          ? 'border-blue-600 shadow-sm'
+                          ? 'border-blue-600'
                           : isPreviewed
                           ? 'border-slate-400'
                           : 'border-slate-200/80'
@@ -370,7 +371,7 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                             e.stopPropagation();
                             handleAction(item);
                           }}
-                          className="w-full min-h-[38px] rounded-full bg-slate-100 border border-slate-200 border-b-[3px] border-b-slate-300 text-slate-800 text-xs font-display font-extrabold active:translate-y-[1px] transition-all"
+                          className="w-full min-h-[38px] rounded-full bg-slate-100 border border-slate-200 border-b-[3px] border-b-slate-300 text-slate-800 text-xs font-display font-extrabold active:translate-y-[1px] transition-transform"
                         >
                           Use Color
                         </button>
@@ -380,9 +381,9 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                             e.stopPropagation();
                             handleAction(item);
                           }}
-                          className={`w-full min-h-[38px] rounded-full text-xs font-display font-extrabold flex items-center justify-center gap-1.5 transition-all active:translate-y-[1px] tabular-nums ${
+                          className={`w-full min-h-[38px] rounded-full text-xs font-display font-extrabold flex items-center justify-center gap-1.5 transition-transform active:translate-y-[1px] tabular-nums ${
                             canAfford
-                              ? 'bg-gradient-to-b from-amber-400 to-orange-500 border-b-[3px] border-orange-700 text-white shadow-sm'
+                              ? 'bg-gradient-to-b from-amber-400 to-orange-500 border-b-[3px] border-orange-700 text-white'
                               : 'bg-slate-100 border border-slate-200 text-slate-400'
                           }`}
                         >
@@ -398,9 +399,9 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
           ) : (
             <div className="space-y-3.5 max-w-lg mx-auto pt-1">
               {/* Watch Ad Free Hint */}
-              <div className="bg-white rounded-3xl p-4 border-2 border-blue-200 shadow-sm flex items-center justify-between gap-4">
+              <div className="bg-white rounded-3xl p-4 border-2 border-blue-200 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
-                  <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-blue-500/25">
+                  <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 text-white flex items-center justify-center shrink-0">
                     <Lightbulb size={26} />
                   </div>
                   <div>
@@ -410,7 +411,7 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                 </div>
                 <button
                   onClick={onWatchAdForHint}
-                  className="min-h-[44px] px-5 rounded-full bg-gradient-to-b from-blue-500 to-blue-600 border-b-[4px] border-blue-800 text-white text-sm font-display font-extrabold flex items-center gap-1.5 active:translate-y-[1px] transition-all whitespace-nowrap shrink-0"
+                  className="min-h-[44px] px-5 rounded-full bg-gradient-to-b from-blue-500 to-blue-600 border-b-[4px] border-blue-800 text-white text-sm font-display font-extrabold flex items-center gap-1.5 active:translate-y-[1px] transition-transform whitespace-nowrap shrink-0"
                 >
                   <Play size={14} className="fill-white" />
                   <span>Watch Ad</span>
@@ -422,7 +423,7 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                 return (
                   <div
                     key={pack.id}
-                    className="bg-white rounded-3xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between gap-4"
+                    className="bg-white rounded-3xl p-4 border border-slate-200/90 flex items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3.5">
                       <div className={`w-13 h-13 rounded-2xl flex items-center justify-center shrink-0 ${pack.accent}`}>
@@ -447,9 +448,9 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
                           showToast(`Need ${pack.price - save.coins} more coins`);
                         }
                       }}
-                      className={`min-h-[44px] px-5 rounded-full text-sm font-display font-extrabold flex items-center gap-1.5 active:translate-y-[1px] transition-all whitespace-nowrap shrink-0 tabular-nums ${
+                      className={`min-h-[44px] px-5 rounded-full text-sm font-display font-extrabold flex items-center gap-1.5 active:translate-y-[1px] transition-transform whitespace-nowrap shrink-0 tabular-nums ${
                         canAfford
-                          ? 'bg-gradient-to-b from-amber-400 to-orange-500 border-b-[4px] border-orange-700 text-white shadow-sm'
+                          ? 'bg-gradient-to-b from-amber-400 to-orange-500 border-b-[4px] border-orange-700 text-white'
                           : 'bg-slate-100 border border-slate-200 text-slate-400'
                       }`}
                     >
@@ -465,4 +466,4 @@ export const ShopScreen: React.FC<Props> = ({ save, onUpdateSave, onWatchAdForHi
       </main>
     </div>
   );
-};
+});

@@ -99,11 +99,11 @@ class AudioManager {
     } catch {}
   }
 
-  // Clean wooden peg click synced directly to the wheel slice dividers
+  // Clean wooden peg click synced directly to the wheel slice dividers (never blocks RAF)
   playTick() {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     try {
+      const ctx = this.ctx;
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();

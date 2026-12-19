@@ -4,7 +4,7 @@
     <string name="title_activity_main">Tap Away Arrows</string>
     <string name="package_name">com.tapawayarrows.game</string>
     <string name="custom_url_scheme">com.tapawayarrows.game</string>
-    <string name="admob_app_id">ca-app-pub-9567195109385294~3420815657</string>
-    <string name="admob_rewarded_id">ca-app-pub-9567195109385294/5310969053</string>
-    <string name="admob_banner_id">ca-app-pub-9567195109385294/5442317647</string>
+    <string name="unity_game_id">800544190</string>
+    <string name="unity_rewarded_id">BP_Rewarded_Android</string>
+    <string name="unity_banner_id">BP_Banner_Android</string>
 </resources>

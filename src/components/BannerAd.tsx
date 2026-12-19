@@ -21,11 +21,11 @@ export const BannerAd: React.FC = React.memo(() => {
     <div
       className="w-full shrink-0 bg-white border-t border-slate-200/90 flex items-center justify-center px-3 pb-[env(safe-area-inset-bottom)]"
       style={{ minHeight: `${height}px` }}
-      data-admob-app-id={AdManager.config.appId}
-      data-admob-banner-id={AdManager.config.bannerAdId}
+      data-unity-game-id={AdManager.config.appId}
+      data-unity-banner-id={AdManager.config.bannerAdId}
       aria-label="Advertisement banner"
     >
-      {/* Keep a clean banner slot visible until the native AdMob view paints directly on top */}
+      {/* Keep a clean banner slot visible until the native Unity Ads banner paints directly on top */}
       {(!isNative || !nativeLoaded) && (
         <div className="w-full max-w-[360px] h-[50px] my-1 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between px-3 gap-2.5 overflow-hidden">
           <div className="flex items-center gap-2.5 min-w-0">

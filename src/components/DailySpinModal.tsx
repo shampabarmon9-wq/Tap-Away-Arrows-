@@ -106,7 +106,7 @@ const WheelSvg = React.memo(() => {
   );
 
   return (
-    <svg viewBox="0 0 240 240" className="w-full h-full">
+    <svg viewBox="0 0 240 240" className="w-full h-full" textRendering="optimizeSpeed">
       {wedges}
       <circle cx="120" cy="120" r="28" fill="#0F172A" stroke="#FEF08A" strokeWidth="3.5" />
       <circle cx="120" cy="120" r="20" fill="#F59E0B" />
@@ -140,6 +140,7 @@ const RimBulbsSvg = React.memo(() => (
 ));
 
 interface Props {
+  isOpen: boolean;
   freeSpinAvailable: boolean;
   extraSpinsLeft: number;
   onWinPrize: (prize: SpinPrize, usedExtra: boolean) => void;
@@ -147,7 +148,8 @@ interface Props {
   onClose: () => void;
 }
 
-export const DailySpinModal: React.FC<Props> = ({
+export const DailySpinModal: React.FC<Props> = React.memo(({
+  isOpen,
   freeSpinAvailable,
   extraSpinsLeft,
   onWinPrize,
@@ -158,6 +160,13 @@ export const DailySpinModal: React.FC<Props> = ({
   const [isSpinning, setIsSpinning] = useState(false);
   const [wonPrize, setWonPrize] = useState<SpinPrize | null>(null);
   const tickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen && tickTimerRef.current !== null && !isSpinning) {
+      window.cancelAnimationFrame(tickTimerRef.current);
+      tickTimerRef.current = null;
+    }
+  }, [isOpen, isSpinning]);
 
   useEffect(() => {
     return () => {
@@ -227,12 +236,13 @@ export const DailySpinModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/82 items-center justify-center p-4"
+      style={{ display: isOpen ? 'flex' : 'none', contain: 'layout paint' }}
       onClick={() => !isSpinning && onClose()}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[360px] rounded-[34px] p-6 shadow-2xl border border-amber-400/40 flex flex-col items-center relative bg-[#0F172A]"
+        className="w-full max-w-[360px] rounded-[34px] p-6 border border-amber-400/45 flex flex-col items-center relative bg-[#0F172A]"
       >
         {/* Header */}
         <div className="w-full flex items-start justify-between mb-4 relative z-10">
@@ -263,8 +273,11 @@ export const DailySpinModal: React.FC<Props> = ({
         </div>
 
         {/* Premium Metallic Wheel Assembly */}
-        <div className="relative w-[280px] h-[280px] my-1 flex items-center justify-center">
-          <div className="absolute inset-2 rounded-full bg-gradient-to-b from-[#FEF08A] via-[#D97706] to-[#78350F] shadow-xl flex items-center justify-center">
+        <div
+          className="relative w-[280px] h-[280px] my-1 flex items-center justify-center"
+          style={{ contain: 'layout paint' }}
+        >
+          <div className="absolute inset-2 rounded-full bg-gradient-to-b from-[#FEF08A] via-[#D97706] to-[#78350F] flex items-center justify-center">
             <RimBulbsSvg />
           </div>
 
@@ -286,9 +299,10 @@ export const DailySpinModal: React.FC<Props> = ({
           <div
             className="relative z-10 w-[238px] h-[238px] rounded-full overflow-hidden border-[3px] border-[#FEF08A] bg-slate-900 gpu-layer"
             style={{
-              transform: `rotate(${rotation}deg)`,
+              transform: `translate3d(0, 0, 0) rotate(${rotation}deg)`,
               transition: isSpinning ? 'transform 3.6s cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
               willChange: isSpinning ? 'transform' : 'auto',
+              backfaceVisibility: 'hidden',
             }}
           >
             <WheelSvg />
@@ -298,7 +312,7 @@ export const DailySpinModal: React.FC<Props> = ({
         {/* Winning Banner / Prize Hint */}
         <div className="min-h-[48px] flex items-center justify-center my-2 relative z-10 w-full">
           {wonPrize ? (
-            <div className="flex items-center gap-2.5 bg-white/10 border border-amber-300/40 px-4 py-2 rounded-full text-base font-display font-extrabold text-amber-200 modal-pop">
+            <div className="flex items-center gap-2.5 bg-white/10 border border-amber-300/40 px-4 py-2 rounded-full text-base font-display font-extrabold text-amber-200">
               {wonPrize.hints > 0 ? (
                 <Lightbulb size={20} className="text-emerald-400" />
               ) : (
@@ -333,7 +347,7 @@ export const DailySpinModal: React.FC<Props> = ({
         >
           {isSpinning ? (
             <>
-              <RotateCw size={20} className="animate-spin" />
+              <RotateCw size={20} />
               <span>Spinning...</span>
             </>
           ) : freeSpinAvailable ? (
@@ -353,4 +367,4 @@ export const DailySpinModal: React.FC<Props> = ({
       </div>
     </div>
   );
-};
+});
