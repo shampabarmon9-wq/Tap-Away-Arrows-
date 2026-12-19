@@ -2,6 +2,12 @@
   "appId": "com.tapawayarrows.game",
   "appName": "Tap Away Arrows",
   "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#F3F6FB"
+  },
   "plugins": {
     "AdMob": {
       "appId": "ca-app-pub-9567195109385294~3420815657",

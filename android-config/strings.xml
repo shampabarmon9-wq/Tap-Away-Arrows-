@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tap Away Arrows</string>
+    <string name="title_activity_main">Tap Away Arrows</string>
+    <string name="package_name">com.tapawayarrows.game</string>
+    <string name="custom_url_scheme">com.tapawayarrows.game</string>
+    <string name="admob_app_id">ca-app-pub-9567195109385294~3420815657</string>
+    <string name="admob_rewarded_id">ca-app-pub-9567195109385294/5310969053</string>
+    <string name="admob_banner_id">ca-app-pub-9567195109385294/5442317647</string>
+</resources>

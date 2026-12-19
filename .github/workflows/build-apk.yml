@@ -1,0 +1,80 @@
+name: Build Android Debug APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-apk:
+    name: Build Tap Away Arrows Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Capacitor & AdMob plugin for Android
+        run: npm install --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/admob@6
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Generate Android project
+        run: |
+          rm -rf android
+          npx cap add android
+
+      - name: Apply Android XML config & AdMob App ID
+        run: |
+          cp android-config/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp android-config/strings.xml android/app/src/main/res/values/strings.xml
+          cp android-config/colors.xml android/app/src/main/res/values/colors.xml
+
+          # Ensure Android uses the Tap Away Arrows PNG launcher icon cleanly
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "android/app/src/main/res/${dir}"
+            cp public/pwa-512x512.png "android/app/src/main/res/${dir}/ic_launcher.png"
+            cp public/pwa-512x512.png "android/app/src/main/res/${dir}/ic_launcher_round.png"
+            cp public/pwa-512x512.png "android/app/src/main/res/${dir}/ic_launcher_foreground.png"
+          done
+
+      - name: Sync web assets & plugins to Android
+        run: npx cap sync android
+
+      - name: Build Debug APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename Debug APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk TapAwayArrows-debug.apk
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TapAwayArrows-debug-apk
+          path: TapAwayArrows-debug.apk
+          retention-days: 30
+          if-no-files-found: error
