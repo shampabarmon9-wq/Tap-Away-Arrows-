@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Lightbulb, Play, RotateCw, Sparkles, X } from 'lucide-react';
+import { Lightbulb, RotateCw, Sparkles, X } from 'lucide-react';
 import { audio } from '../lib/Audio';
 import { CoinIcon } from './CoinIcon';
 
@@ -144,7 +144,6 @@ interface Props {
   freeSpinAvailable: boolean;
   extraSpinsLeft: number;
   onWinPrize: (prize: SpinPrize, usedExtra: boolean) => void;
-  onWatchAdForSpin: (callback: () => void) => void;
   onClose: () => void;
 }
 
@@ -153,7 +152,6 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
   freeSpinAvailable,
   extraSpinsLeft,
   onWinPrize,
-  onWatchAdForSpin,
   onClose,
 }) => {
   const [rotation, setRotation] = useState(0);
@@ -228,7 +226,7 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
     if (freeSpinAvailable) {
       performSpin(false);
     } else if (extraSpinsLeft > 0) {
-      onWatchAdForSpin(() => performSpin(true));
+      performSpin(true);
     }
   };
 
@@ -258,7 +256,7 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
               {freeSpinAvailable
                 ? '1 free spin ready today'
                 : extraSpinsLeft > 0
-                ? `${extraSpinsLeft} bonus ad spin${extraSpinsLeft > 1 ? 's' : ''} left`
+                ? `${extraSpinsLeft} bonus spin${extraSpinsLeft > 1 ? 's' : ''} left`
                 : 'Come back tomorrow for more spins'}
             </p>
           </div>
@@ -357,8 +355,8 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
             </>
           ) : extraSpinsLeft > 0 ? (
             <>
-              <Play size={18} className="fill-white" />
-              <span>Watch Ad to Spin</span>
+              <Sparkles size={19} />
+              <span>Spin Bonus</span>
             </>
           ) : (
             <span>Come Back Tomorrow</span>

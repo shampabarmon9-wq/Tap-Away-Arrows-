@@ -19,6 +19,8 @@ interface Props {
   hints: number;
   coins: number;
   freeResets: number;
+  onWatchAdForHint?: () => void;
+  isAdBusy?: boolean;
 }
 
 const S = 50; // Cell size in SVG units
@@ -370,6 +372,8 @@ export const ArrowBoard: React.FC<Props> = ({
   hints,
   coins,
   freeResets,
+  onWatchAdForHint,
+  isAdBusy = false,
 }) => {
   const [arrows, setArrows] = useState<Arrow[]>(levelData.arrows);
   const [escapingIds, setEscapingIds] = useState<string[]>([]);
@@ -656,6 +660,12 @@ export const ArrowBoard: React.FC<Props> = ({
 
   const handleHintClick = () => {
     audio.unlock();
+    if (hints <= 0) {
+      if (!isAdBusy) {
+        onWatchAdForHint?.();
+      }
+      return;
+    }
     const valid = arrowsRef.current.find(
       (a) =>
         !escapingIdsRef.current.includes(a.id) &&
@@ -929,12 +939,19 @@ export const ArrowBoard: React.FC<Props> = ({
         {/* Classic Round Circular Buttons — Hint | Sight Lasers | Restart */}
         <div className="flex flex-row justify-center items-center gap-6 py-3">
           <button
+            disabled={hints === 0 && isAdBusy}
             onClick={handleHintClick}
-            aria-label="Hint"
-            className="w-16 h-16 rounded-full bg-white border border-blue-200 shadow-[0_5px_0_rgba(191,219,254,0.95)] flex items-center justify-center text-blue-600 active:translate-y-1 transition-transform relative"
+            aria-label={hints > 0 ? 'Hint' : 'Watch ad for 1 hint'}
+            className={`w-16 h-16 rounded-full bg-white border border-blue-200 shadow-[0_5px_0_rgba(191,219,254,0.95)] flex items-center justify-center text-blue-600 transition-transform relative ${
+              hints === 0 && isAdBusy ? 'opacity-60 cursor-not-allowed' : 'active:translate-y-1'
+            }`}
           >
             <Lightbulb size={28} strokeWidth={2.2} />
-            <span className="absolute -top-1.5 -right-1.5 min-w-[26px] h-[22px] px-1.5 rounded-full bg-blue-600 text-white text-[10px] font-extrabold border-2 border-white shadow-sm flex items-center justify-center leading-none tabular-nums">
+            <span
+              className={`absolute -top-1.5 -right-1.5 min-w-[26px] h-[22px] px-1.5 rounded-full text-white text-[10px] font-extrabold border-2 border-white shadow-sm flex items-center justify-center leading-none tabular-nums ${
+                hints > 0 ? 'bg-blue-600' : 'bg-rose-500'
+              }`}
+            >
               {hints > 0 ? hints : 'Ad'}
             </span>
           </button>
@@ -952,12 +969,17 @@ export const ArrowBoard: React.FC<Props> = ({
           </button>
 
           <button
+            disabled={!hasFreeReset && !canAffordRestart && isAdBusy}
             onClick={() => {
               audio.playTap();
               setShowRestartConfirm(true);
             }}
-            aria-label="Restart level"
-            className="w-16 h-16 rounded-full bg-white border border-amber-200 shadow-[0_5px_0_rgba(253,230,138,0.95)] flex items-center justify-center text-slate-800 active:translate-y-1 transition-transform relative"
+            aria-label={hasFreeReset || canAffordRestart ? 'Restart level' : 'Watch ad to restart level'}
+            className={`w-16 h-16 rounded-full bg-white border border-amber-200 shadow-[0_5px_0_rgba(253,230,138,0.95)] flex items-center justify-center text-slate-800 transition-transform relative ${
+              !hasFreeReset && !canAffordRestart && isAdBusy
+                ? 'opacity-60 cursor-not-allowed'
+                : 'active:translate-y-1'
+            }`}
           >
             <RotateCcw size={27} strokeWidth={2.2} />
             <span
@@ -1002,17 +1024,20 @@ export const ArrowBoard: React.FC<Props> = ({
                 ? `Use 1 free restart (${freeResets} left) to reset all arrows and refill 3 hearts.`
                 : canAffordRestart
                 ? `Use ${RESTART_COST} coins to reset all arrows and refill 3 hearts.`
-                : `You need ${RESTART_COST} coins to restart. Watch a short ad to restart for free!`}
+                : `You need ${RESTART_COST} coins to restart. Watch a rewarded ad to restart for free.`}
             </p>
 
             <button
+              disabled={!hasFreeReset && !canAffordRestart && isAdBusy}
               onClick={handleConfirmRestart}
-              className={`w-full min-h-[52px] rounded-full font-display font-extrabold text-base flex items-center justify-center gap-2 mb-2.5 active:translate-y-[1px] transition-transform tabular-nums ${
-                hasFreeReset
-                  ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 border-b-[4px] border-emerald-800 text-white'
+              className={`w-full min-h-[52px] rounded-full font-display font-extrabold text-base flex items-center justify-center gap-2 mb-2.5 transition-transform tabular-nums ${
+                !hasFreeReset && !canAffordRestart && isAdBusy
+                  ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                  : hasFreeReset
+                  ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 border-b-[4px] border-emerald-800 text-white active:translate-y-[1px]'
                   : canAffordRestart
-                  ? 'bg-gradient-to-b from-amber-400 to-orange-500 border-b-[4px] border-orange-700 text-white'
-                  : 'bg-gradient-to-b from-blue-500 to-blue-600 border-b-[4px] border-blue-800 text-white'
+                  ? 'bg-gradient-to-b from-amber-400 to-orange-500 border-b-[4px] border-orange-700 text-white active:translate-y-[1px]'
+                  : 'bg-gradient-to-b from-blue-500 to-blue-600 border-b-[4px] border-blue-800 text-white active:translate-y-[1px]'
               }`}
             >
               {hasFreeReset ? (
@@ -1024,8 +1049,8 @@ export const ArrowBoard: React.FC<Props> = ({
                 </>
               ) : (
                 <>
-                  <Play size={17} className="fill-white" />
-                  <span>Watch Ad to Restart</span>
+                  <Play size={16} className={isAdBusy ? 'text-slate-500' : 'fill-white'} />
+                  <span>{isAdBusy ? 'Loading Ad...' : 'Watch Ad to Restart'}</span>
                 </>
               )}
             </button>

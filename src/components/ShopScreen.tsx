@@ -101,11 +101,18 @@ const SnakePreviewSvg: React.FC<{ item: ArrowColorItem; large?: boolean }> = Rea
 interface Props {
   save: SaveData;
   onUpdateSave: (updates: Partial<SaveData>) => void;
-  onWatchAdForHint: () => void;
+  onWatchAdForHint?: () => void;
+  isAdBusy?: boolean;
   onBack: () => void;
 }
 
-export const ShopScreen: React.FC<Props> = React.memo(({ save, onUpdateSave, onWatchAdForHint, onBack }) => {
+export const ShopScreen: React.FC<Props> = React.memo(({
+  save,
+  onUpdateSave,
+  onWatchAdForHint,
+  isAdBusy = false,
+  onBack,
+}) => {
   const [tab, setTab] = useState<'colors' | 'hints'>('colors');
   const [category, setCategory] = useState<'All' | ArrowColorCategory>('All');
   const [previewId, setPreviewId] = useState<string>(save.selectedColor || '#1E293B');
@@ -398,25 +405,33 @@ export const ShopScreen: React.FC<Props> = React.memo(({ save, onUpdateSave, onW
             </div>
           ) : (
             <div className="space-y-3.5 max-w-lg mx-auto pt-1">
-              {/* Watch Ad Free Hint */}
-              <div className="bg-white rounded-3xl p-4 border-2 border-blue-200 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 text-white flex items-center justify-center shrink-0">
-                    <Lightbulb size={26} />
+              {onWatchAdForHint && (
+                <div className="bg-white rounded-3xl p-4 border-2 border-blue-200 flex flex-col gap-3">
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 text-white flex items-center justify-center shrink-0">
+                      <Lightbulb size={24} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-display font-extrabold text-slate-900">Extra Hint</div>
+                      <div className="text-xs font-medium text-slate-500">
+                        Watch a rewarded ad to unlock exactly 1 hint
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <div className="font-display font-extrabold text-slate-900">Free Hint</div>
-                    <div className="text-xs font-medium text-slate-500">Watch a short ad for +1 hint</div>
-                  </div>
+                  <button
+                    disabled={isAdBusy}
+                    onClick={onWatchAdForHint}
+                    className={`w-full min-h-[46px] px-4 rounded-full text-sm font-display font-extrabold flex items-center justify-center gap-2 transition-transform ${
+                      isAdBusy
+                        ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-gradient-to-b from-blue-500 to-blue-600 border-b-[4px] border-blue-800 text-white active:translate-y-[1px]'
+                    }`}
+                  >
+                    <Play size={14} className={isAdBusy ? 'text-slate-500' : 'fill-white'} />
+                    <span>{isAdBusy ? 'Loading Ad...' : 'Watch Ad – Get 1 Hint'}</span>
+                  </button>
                 </div>
-                <button
-                  onClick={onWatchAdForHint}
-                  className="min-h-[44px] px-5 rounded-full bg-gradient-to-b from-blue-500 to-blue-600 border-b-[4px] border-blue-800 text-white text-sm font-display font-extrabold flex items-center gap-1.5 active:translate-y-[1px] transition-transform whitespace-nowrap shrink-0"
-                >
-                  <Play size={14} className="fill-white" />
-                  <span>Watch Ad</span>
-                </button>
-              </div>
+              )}
 
               {HINT_PACKS.map((pack) => {
                 const canAfford = save.coins >= pack.price;

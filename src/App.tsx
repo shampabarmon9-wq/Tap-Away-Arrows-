@@ -2,13 +2,13 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { SaveData, LevelData } from './types';
 import { getTodayKey, loadData, resetData, saveData } from './lib/Storage';
 import { audio } from './lib/Audio';
-import { AdManager } from './lib/AdManager';
+import { AdBusyState, UnityAdsService } from './lib/UnityAdsService';
 import { generateLevel, getLevelMeta } from './lib/LevelGenerator';
 import { ArrowBoard, RESTART_COST } from './components/ArrowBoard';
 import { ShopScreen } from './components/ShopScreen';
 import { DailyLoginModal, DailyRewardItem, getDailyLoginStatus } from './components/DailyLoginModal';
 import { DailySpinModal, SpinPrize } from './components/DailySpinModal';
-import { BannerAd } from './components/BannerAd';
+import { HomeBannerAd } from './components/HomeBannerAd';
 import { CoinIcon } from './components/CoinIcon';
 import {
   Play,
@@ -20,6 +20,7 @@ import {
   Calendar,
   Trash2,
   Palette,
+  Lightbulb,
 } from 'lucide-react';
 
 type Screen = 'splash' | 'home' | 'settings' | 'gameplay' | 'shop';
@@ -28,8 +29,6 @@ const MAX_EXTRA_SPINS_PER_DAY = 3;
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('splash');
-  const [isWatchingAd, setIsWatchingAd] = useState(false);
-  const [isLoadingAd, setIsLoadingAd] = useState(false);
   const [save, setSave] = useState<SaveData | null>(null);
 
   const [currentLevelData, setCurrentLevelData] = useState<LevelData | null>(null);
@@ -39,6 +38,8 @@ export default function App() {
   const [showLoseModal, setShowLoseModal] = useState(false);
   const [showDailyLogin, setShowDailyLogin] = useState(false);
   const [showDailySpin, setShowDailySpin] = useState(false);
+  const [showHintAdModal, setShowHintAdModal] = useState(false);
+  const [adBusyState, setAdBusyState] = useState<AdBusyState>('idle');
   const [confirmReset, setConfirmReset] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const prewarmedRef = useRef<{ level: number; data: LevelData } | null>(null);
@@ -52,7 +53,8 @@ export default function App() {
     const data = loadData();
     setSave(data);
     audio.init(data.settings.sound);
-    AdManager.init();
+    UnityAdsService.init();
+    const unsubAdBusy = UnityAdsService.subscribeAdBusy(setAdBusyState);
 
     const timer = window.setTimeout(() => {
       setScreen('home');
@@ -65,38 +67,9 @@ export default function App() {
     window.addEventListener('pointerdown', warmAudio, { passive: true });
 
     return () => {
+      unsubAdBusy();
       window.clearTimeout(timer);
       window.removeEventListener('pointerdown', warmAudio);
-    };
-  }, []);
-
-  useEffect(() => {
-    const handleShowAd = (e: Event) => {
-      const custom = e as CustomEvent<{
-        type: 'interstitial' | 'rewarded';
-        onReward?: () => void;
-        onComplete?: () => void;
-      }>;
-      setIsWatchingAd(true);
-      const { onReward, onComplete } = custom.detail;
-
-      window.setTimeout(() => {
-        setIsWatchingAd(false);
-        if (onReward) onReward();
-        if (onComplete) onComplete();
-      }, 500);
-    };
-
-    const handleAdLoading = (e: Event) => {
-      const custom = e as CustomEvent<{ loading: boolean }>;
-      setIsLoadingAd(Boolean(custom.detail?.loading));
-    };
-
-    window.addEventListener('showAd', handleShowAd);
-    window.addEventListener('adLoading', handleAdLoading);
-    return () => {
-      window.removeEventListener('showAd', handleShowAd);
-      window.removeEventListener('adLoading', handleAdLoading);
     };
   }, []);
 
@@ -144,7 +117,6 @@ export default function App() {
   const handleWin = useCallback(() => {
     audio.playWin();
     setShowWinModal(true);
-    AdManager.showInterstitial(() => {});
   }, []);
 
   const finishWinAndAdvance = useCallback(
@@ -175,24 +147,32 @@ export default function App() {
     [save, currentLevelData, isDaily, updateSave, startLevel, showToast]
   );
 
-  const notifyAdUnavailable = useCallback(() => {
-    showToast('Ad loading, please try again shortly');
-  }, [showToast]);
-
   const handleClaimReward = () => {
-    AdManager.showRewarded(
-      () => finishWinAndAdvance(1),
-      () => {},
-      notifyAdUnavailable
-    );
+    if (!save || adBusyState !== 'idle') return;
+    const matchNumber = save.totalLevelsCompleted + 1;
+    // Show Unity Rewarded Ad (BP_Rewarded_Android) after every 2nd completed match
+    if (matchNumber % 2 === 0 && UnityAdsService.isNative()) {
+      UnityAdsService.watchRewardedAdForHint({
+        onReward: () => finishWinAndAdvance(1),
+        onSkipped: () => finishWinAndAdvance(1),
+        onUnavailable: () => finishWinAndAdvance(1),
+      });
+      return;
+    }
+    finishWinAndAdvance(1);
   };
 
   const handleClaimDouble = () => {
-    AdManager.showRewarded(
-      () => finishWinAndAdvance(2),
-      () => {},
-      notifyAdUnavailable
-    );
+    if (adBusyState !== 'idle') return;
+    UnityAdsService.watchRewardedAdForHint({
+      onReward: () => finishWinAndAdvance(2),
+      onSkipped: () => {
+        showToast('Ad skipped — watch the full ad for x2 coins.');
+      },
+      onUnavailable: (msg) => {
+        showToast(msg);
+      },
+    });
   };
 
   const handleMistake = useCallback(() => {
@@ -206,15 +186,10 @@ export default function App() {
   }, []);
 
   const handleRevive = () => {
-    AdManager.showRewarded(
-      () => {
-        setLives(3);
-        setShowLoseModal(false);
-        showToast('Revived with 3 hearts');
-      },
-      () => {},
-      notifyAdUnavailable
-    );
+    setLives(3);
+    setShowLoseModal(false);
+    audio.playTap();
+    showToast('Revived with 3 hearts');
   };
 
   const handleRequestRestart = useCallback(
@@ -234,18 +209,24 @@ export default function App() {
         onConfirmed();
         showToast(`Level restarted (-${RESTART_COST} coins)`);
       } else {
-        AdManager.showRewarded(
-          () => {
+        if (UnityAdsService.getAdBusyState() !== 'idle') return;
+        UnityAdsService.watchRewardedAdForHint({
+          onReward: () => {
             setLives(3);
             onConfirmed();
+            audio.playTap();
             showToast('Level restarted!');
           },
-          () => {},
-          notifyAdUnavailable
-        );
+          onSkipped: () => {
+            showToast('Ad skipped — level not restarted.');
+          },
+          onUnavailable: (msg) => {
+            showToast(msg);
+          },
+        });
       }
     },
-    [save, updateSave, showToast, notifyAdUnavailable]
+    [save, updateSave, showToast]
   );
 
   const handleRestartLose = () => {
@@ -255,6 +236,29 @@ export default function App() {
     });
   };
 
+  const handleWatchAdForHint = useCallback(() => {
+    if (UnityAdsService.getAdBusyState() !== 'idle') return;
+    UnityAdsService.watchRewardedAdForHint({
+      onReward: () => {
+        setSave((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev, hints: prev.hints + 1 };
+          saveData(next);
+          return next;
+        });
+        setShowHintAdModal(false);
+        audio.playCoin();
+        showToast('+1 Hint unlocked!');
+      },
+      onSkipped: () => {
+        showToast('Ad skipped — no hint awarded.');
+      },
+      onUnavailable: (msg) => {
+        showToast(msg);
+      },
+    });
+  }, [showToast]);
+
   const requestHint = useCallback(
     (onSuccess: () => void) => {
       if (!save) return;
@@ -262,22 +266,10 @@ export default function App() {
         updateSave({ hints: save.hints - 1 });
         onSuccess();
       } else {
-        AdManager.showRewarded(
-          () => {
-            setSave((prev) => {
-              if (!prev) return prev;
-              const next = { ...prev, hints: prev.hints + 1 };
-              saveData(next);
-              return next;
-            });
-            showToast('+1 Hint unlocked! Tap Hint to use.');
-          },
-          () => {},
-          notifyAdUnavailable
-        );
+        handleWatchAdForHint();
       }
     },
-    [save, updateSave, showToast, notifyAdUnavailable]
+    [save, updateSave, handleWatchAdForHint]
   );
 
   const handleClaimDailyLogin = useCallback(
@@ -328,30 +320,6 @@ export default function App() {
     },
     [showToast]
   );
-
-  const handleWatchAdForSpin = useCallback(
-    (callback: () => void) => {
-      AdManager.showRewarded(callback, () => {}, notifyAdUnavailable);
-    },
-    [notifyAdUnavailable]
-  );
-
-  const handleWatchAdForHint = useCallback(() => {
-    AdManager.showRewarded(
-      () => {
-        setSave((prev) => {
-          if (!prev) return prev;
-          const next = { ...prev, hints: prev.hints + 1 };
-          saveData(next);
-          return next;
-        });
-        audio.playCoin();
-        showToast('+1 Hint added!');
-      },
-      () => {},
-      notifyAdUnavailable
-    );
-  }, [notifyAdUnavailable, showToast]);
 
   const openDailyLogin = useCallback(() => {
     setShowDailyLogin(true);
@@ -420,16 +388,16 @@ export default function App() {
         </div>
       )}
 
-      {/* Simulated Rewarded Ad / Native Loading Overlay */}
-      {(isWatchingAd || isLoadingAd) && (
-        <div className="fixed inset-0 z-[120] bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-4 border-slate-700 border-t-blue-500 mb-4" />
-          <h2 className="font-display text-white text-xl font-bold">
-            {isLoadingAd ? 'Loading Ad...' : 'Showing Ad...'}
-          </h2>
-          <p className="text-slate-400 mt-1.5 text-sm max-w-xs">
-            Your reward unlocks automatically when complete.
-          </p>
+      {/* Professional Rewarded Ad Loading Indicator */}
+      {adBusyState === 'loading' && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/75 flex flex-col items-center justify-center p-6 text-center">
+          <div className="bg-white rounded-3xl px-7 py-6 flex flex-col items-center border border-slate-200 max-w-xs w-full">
+            <div className="animate-spin rounded-full h-10 w-10 border-4 border-slate-200 border-t-blue-600 mb-3" />
+            <div className="font-display text-lg font-extrabold text-slate-900">Loading Ad...</div>
+            <p className="text-xs text-slate-500 mt-1">
+              Your hint unlocks only after watching the ad.
+            </p>
+          </div>
         </div>
       )}
 
@@ -623,6 +591,7 @@ export default function App() {
             save={save}
             onUpdateSave={updateSave}
             onWatchAdForHint={handleWatchAdForHint}
+            isAdBusy={adBusyState !== 'idle'}
             onBack={goHome}
           />
         )}
@@ -810,8 +779,58 @@ export default function App() {
                 freeResets={save.freeResets}
                 haptics={save.settings.haptics}
                 selectedColor={save.selectedColor || '#1E293B'}
+                onWatchAdForHint={handleWatchAdForHint}
+                isAdBusy={adBusyState !== 'idle'}
               />
             </div>
+
+            {/* Voluntary Extra Hint Modal when out of free hints */}
+            {showHintAdModal && (
+              <div
+                className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-5"
+                onClick={() => adBusyState === 'idle' && setShowHintAdModal(false)}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-white rounded-3xl p-6 w-full max-w-sm flex flex-col items-center text-center border border-slate-200"
+                >
+                  <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3.5">
+                    <Lightbulb size={32} />
+                  </div>
+                  <h2 className="font-display text-2xl font-extrabold text-slate-900 mb-1">
+                    Need a Hint?
+                  </h2>
+                  <p className="text-sm text-slate-500 mb-5">
+                    You are out of free hints. Watch a short rewarded ad to unlock exactly 1 extra hint.
+                  </p>
+                  <button
+                    disabled={adBusyState !== 'idle'}
+                    onClick={handleWatchAdForHint}
+                    className={`w-full min-h-[54px] rounded-2xl font-display text-base font-extrabold flex items-center justify-center gap-2 mb-2.5 transition-transform ${
+                      adBusyState !== 'idle'
+                        ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-blue-600 text-white active:scale-[0.98]'
+                    }`}
+                  >
+                    <Play size={17} className={adBusyState !== 'idle' ? 'text-slate-500' : 'fill-white'} />
+                    <span>
+                      {adBusyState === 'loading'
+                        ? 'Loading Ad...'
+                        : adBusyState === 'showing'
+                        ? 'Showing Ad...'
+                        : 'Watch Ad – Get 1 Hint'}
+                    </span>
+                  </button>
+                  <button
+                    disabled={adBusyState !== 'idle'}
+                    onClick={() => setShowHintAdModal(false)}
+                    className="w-full min-h-[44px] rounded-2xl bg-slate-100 text-slate-700 font-semibold text-sm disabled:opacity-50"
+                  >
+                    Continue Playing
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Win & Lose Modals */}
             {showWinModal && (
@@ -838,18 +857,32 @@ export default function App() {
                   </div>
 
                   <button
+                    disabled={adBusyState !== 'idle'}
                     onClick={handleClaimReward}
-                    className="w-full min-h-[54px] bg-blue-600 text-white rounded-2xl font-display text-lg font-bold active:scale-[0.98] transition-transform mb-3 flex items-center justify-center gap-2"
+                    className={`w-full min-h-[54px] rounded-2xl font-display text-lg font-bold transition-transform mb-3 flex items-center justify-center gap-2 ${
+                      adBusyState !== 'idle'
+                        ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-blue-600 text-white active:scale-[0.98]'
+                    }`}
                   >
-                    <Play size={18} className="fill-white" />
-                    <span>Claim Reward</span>
+                    <Play size={18} className={adBusyState !== 'idle' ? 'text-slate-500' : 'fill-white'} />
+                    <span>{adBusyState !== 'idle' ? 'Loading Ad...' : 'Claim Reward'}</span>
                   </button>
                   <button
+                    disabled={adBusyState !== 'idle'}
                     onClick={handleClaimDouble}
-                    className="w-full min-h-[50px] bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl font-display text-base font-bold active:scale-[0.98] transition-transform flex items-center justify-center gap-2 tabular-nums"
+                    className={`w-full min-h-[50px] border rounded-2xl font-display text-base font-bold transition-transform flex items-center justify-center gap-2 tabular-nums ${
+                      adBusyState !== 'idle'
+                        ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                        : 'bg-amber-50 border-amber-300 text-amber-900 active:scale-[0.98]'
+                    }`}
                   >
-                    <Play size={16} className="fill-amber-700 text-amber-700" />
-                    <span>Claim x2 (+{currentLevelData.rewardCoins * 2})</span>
+                    <Play size={16} className={adBusyState !== 'idle' ? 'text-slate-400' : 'fill-amber-700 text-amber-700'} />
+                    <span>
+                      {adBusyState !== 'idle'
+                        ? 'Loading Ad...'
+                        : `Claim x2 (+${currentLevelData.rewardCoins * 2})`}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -865,14 +898,14 @@ export default function App() {
                     Out of Lives
                   </h2>
                   <p className="text-sm text-slate-500 mb-6 text-center">
-                    Watch a short ad to refill 3 hearts and keep going.
+                    Refill 3 hearts to keep going, or restart the level.
                   </p>
                   <button
                     onClick={handleRevive}
                     className="w-full min-h-[54px] bg-blue-600 text-white rounded-2xl font-display text-lg font-bold active:scale-[0.98] transition-transform mb-3 flex items-center justify-center gap-2"
                   >
-                    <Play size={18} className="fill-white" />
-                    <span>Watch Ad to Revive</span>
+                    <Heart size={18} className="fill-white" />
+                    <span>Refill 3 Hearts</span>
                   </button>
                   <button
                     onClick={handleRestartLose}
@@ -896,8 +929,8 @@ export default function App() {
         )}
       </div>
 
-      {/* Persistent Banner Ad across Home & Gameplay (never unmounts on screen switch!) */}
-      {(screen === 'home' || screen === 'gameplay') && <BannerAd />}
+      {/* Persistent bottom Unity Banner Ad on both Home Screen and Gameplay Screen */}
+      {(screen === 'home' || screen === 'gameplay') && <HomeBannerAd />}
 
       {/* Pre-mounted Home Modals for instant 0ms open on Android */}
       <DailyLoginModal
@@ -911,7 +944,6 @@ export default function App() {
         freeSpinAvailable={freeSpinAvailable}
         extraSpinsLeft={extraSpinsLeft}
         onWinPrize={handleSpinWin}
-        onWatchAdForSpin={handleWatchAdForSpin}
         onClose={closeDailySpin}
       />
     </div>

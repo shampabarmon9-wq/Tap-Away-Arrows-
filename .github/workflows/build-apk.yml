@@ -91,7 +91,7 @@ jobs:
           cp android-config/MainActivity.java android/app/src/main/java/com/tapawayarrows/game/MainActivity.java
           cp android-config/UnityAdsPlugin.java android/app/src/main/java/com/tapawayarrows/game/UnityAdsPlugin.java
 
-          # Inject Unity Ads Android SDK & Google Advertising ID dependency cleanly into android/app/build.gradle
+          # Inject official Unity Ads SDK & Google Advertising ID dependency into android/app/build.gradle
           node <<'EOF'
           const fs = require('fs');
           const p = 'android/app/build.gradle';
@@ -111,7 +111,7 @@ jobs:
           EOF
           grep -nE "unity-ads|play-services-ads-identifier" android/app/build.gradle
 
-          # Keep Unity Ads & Capacitor plugin classes safe during shrinking/obfuscation
+          # Keep Unity Ads & plugin classes intact under ProGuard/R8
           cat <<'EOF' >> android/app/proguard-rules.pro
           -keep class com.unity3d.ads.** { *; }
           -keep class com.unity3d.services.** { *; }
