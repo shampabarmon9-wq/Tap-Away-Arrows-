@@ -29,6 +29,7 @@ export const defaultSaveData: SaveData = {
     streak: 0,
   },
   lastSpinDate: null,
+  lastSpinTimestamp: null,
   extraSpinDate: null,
   extraSpinsUsed: 0,
   lastDailyChallengeDate: null,

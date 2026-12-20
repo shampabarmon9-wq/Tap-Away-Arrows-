@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Lightbulb, RotateCw, Sparkles, X } from 'lucide-react';
+import { Lightbulb, Play, RotateCw, Sparkles, X } from 'lucide-react';
 import { audio } from '../lib/Audio';
 import { CoinIcon } from './CoinIcon';
 
@@ -142,22 +142,42 @@ const RimBulbsSvg = React.memo(() => (
 interface Props {
   isOpen: boolean;
   freeSpinAvailable: boolean;
-  extraSpinsLeft: number;
+  nextFreeSpinAt: number | null;
+  isAdBusy: boolean;
   onWinPrize: (prize: SpinPrize, usedExtra: boolean) => void;
+  onWatchAdForSpin: (onRewarded: () => void) => void;
   onClose: () => void;
+}
+
+function formatRemaining(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
 }
 
 export const DailySpinModal: React.FC<Props> = React.memo(({
   isOpen,
   freeSpinAvailable,
-  extraSpinsLeft,
+  nextFreeSpinAt,
+  isAdBusy,
   onWinPrize,
+  onWatchAdForSpin,
   onClose,
 }) => {
   const [rotation, setRotation] = useState(0);
   const [isSpinning, setIsSpinning] = useState(false);
   const [wonPrize, setWonPrize] = useState<SpinPrize | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const tickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || freeSpinAvailable || !nextFreeSpinAt) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isOpen, freeSpinAvailable, nextFreeSpinAt]);
 
   useEffect(() => {
     if (!isOpen && tickTimerRef.current !== null && !isSpinning) {
@@ -223,28 +243,29 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
   };
 
   const handleSpinClick = () => {
+    if (isSpinning || isAdBusy) return;
     if (freeSpinAvailable) {
       performSpin(false);
-    } else if (extraSpinsLeft > 0) {
-      performSpin(true);
+    } else {
+      onWatchAdForSpin(() => performSpin(true));
     }
   };
 
-  const canSpin = freeSpinAvailable || extraSpinsLeft > 0;
+  const remainingMs = nextFreeSpinAt ? Math.max(0, nextFreeSpinAt - nowMs) : 0;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/82 items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/82 items-center justify-center p-3 sm:p-4"
       style={{ display: isOpen ? 'flex' : 'none', contain: 'layout paint' }}
-      onClick={() => !isSpinning && onClose()}
+      onClick={() => !isSpinning && !isAdBusy && onClose()}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[360px] rounded-[34px] p-6 border border-amber-400/45 flex flex-col items-center relative bg-[#0F172A]"
+        className="w-full max-w-[360px] max-h-[92dvh] overflow-y-auto no-scrollbar rounded-[30px] sm:rounded-[34px] p-5 sm:p-6 border border-amber-400/45 flex flex-col items-center relative bg-[#0F172A]"
       >
         {/* Header */}
-        <div className="w-full flex items-start justify-between mb-4 relative z-10">
-          <div>
+        <div className="w-full flex items-start justify-between mb-3 sm:mb-4 relative z-10">
+          <div className="min-w-0 pr-2">
             <div className="flex items-center gap-1.5 text-amber-300 text-[11px] font-extrabold uppercase tracking-wider mb-0.5">
               <Sparkles size={13} />
               <span>Bonus Wheel</span>
@@ -252,12 +273,10 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
             <h2 className="font-display text-2xl font-extrabold text-white leading-tight">
               Lucky Spin
             </h2>
-            <p className="text-xs font-medium text-slate-300/80 mt-0.5">
+            <p className="text-xs font-medium text-slate-300/85 mt-0.5 tabular-nums">
               {freeSpinAvailable
-                ? '1 free spin ready today'
-                : extraSpinsLeft > 0
-                ? `${extraSpinsLeft} bonus spin${extraSpinsLeft > 1 ? 's' : ''} left`
-                : 'Come back tomorrow for more spins'}
+                ? '1 free spin ready now'
+                : `Next free spin in ${formatRemaining(remainingMs)}`}
             </p>
           </div>
           <button
@@ -272,7 +291,7 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
 
         {/* Premium Metallic Wheel Assembly */}
         <div
-          className="relative w-[280px] h-[280px] my-1 flex items-center justify-center"
+          className="relative w-[252px] h-[252px] sm:w-[280px] sm:h-[280px] my-1 flex items-center justify-center shrink-0"
           style={{ contain: 'layout paint' }}
         >
           <div className="absolute inset-2 rounded-full bg-gradient-to-b from-[#FEF08A] via-[#D97706] to-[#78350F] flex items-center justify-center">
@@ -295,7 +314,7 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
 
           {/* Rotating Jewel-Tone Wheel */}
           <div
-            className="relative z-10 w-[238px] h-[238px] rounded-full overflow-hidden border-[3px] border-[#FEF08A] bg-slate-900 gpu-layer"
+            className="relative z-10 w-[214px] h-[214px] sm:w-[238px] sm:h-[238px] rounded-full overflow-hidden border-[3px] border-[#FEF08A] bg-slate-900 gpu-layer"
             style={{
               transform: `translate3d(0, 0, 0) rotate(${rotation}deg)`,
               transition: isSpinning ? 'transform 3.6s cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
@@ -331,13 +350,13 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
           )}
         </div>
 
-        {/* Tactile 3D Spin Action Button */}
+        {/* Tactile 3D Spin Action Button (Free every 24h, unlimited Watch Ad spins) */}
         <button
-          disabled={isSpinning || !canSpin}
+          disabled={isSpinning || isAdBusy}
           onClick={handleSpinClick}
-          className={`relative z-10 w-full min-h-[56px] rounded-full font-display font-extrabold text-lg flex items-center justify-center gap-2.5 transition-transform active:translate-y-[2px] ${
-            isSpinning || !canSpin
-              ? 'bg-slate-800 border border-slate-700 text-slate-500 cursor-not-allowed'
+          className={`relative z-10 w-full min-h-[54px] rounded-full font-display font-extrabold text-lg flex items-center justify-center gap-2.5 transition-transform active:translate-y-[2px] ${
+            isSpinning || isAdBusy
+              ? 'bg-slate-800 border border-slate-700 text-slate-400 cursor-not-allowed'
               : freeSpinAvailable
               ? 'bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 border-b-[5px] border-orange-800 text-slate-950'
               : 'bg-gradient-to-b from-blue-500 to-blue-600 border-b-[5px] border-blue-900 text-white'
@@ -348,20 +367,25 @@ export const DailySpinModal: React.FC<Props> = React.memo(({
               <RotateCw size={20} />
               <span>Spinning...</span>
             </>
+          ) : isAdBusy ? (
+            <span>Loading Ad...</span>
           ) : freeSpinAvailable ? (
             <>
               <Sparkles size={20} />
               <span>Spin Free Now</span>
             </>
-          ) : extraSpinsLeft > 0 ? (
-            <>
-              <Sparkles size={19} />
-              <span>Spin Bonus</span>
-            </>
           ) : (
-            <span>Come Back Tomorrow</span>
+            <>
+              <Play size={18} className="fill-white" />
+              <span>Watch Ad to Spin</span>
+            </>
           )}
         </button>
+        {!freeSpinAvailable && (
+          <p className="text-[11px] font-medium text-slate-400 mt-2 text-center">
+            Watch ads to spin again anytime — no limit!
+          </p>
+        )}
       </div>
     </div>
   );

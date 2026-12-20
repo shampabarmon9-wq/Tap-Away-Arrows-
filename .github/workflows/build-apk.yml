@@ -97,7 +97,7 @@ jobs:
           const p = 'android/app/build.gradle';
           let txt = fs.readFileSync(p, 'utf8');
           const deps = [
-            "implementation 'com.unity3d.ads:unity-ads:4.12.5'",
+            "implementation 'com.unity3d.ads:unity-ads:4.14.2'",
             "implementation 'com.google.android.gms:play-services-ads-identifier:18.0.1'",
           ];
           const missing = deps.filter((d) => !txt.includes(d.split(':')[1]));

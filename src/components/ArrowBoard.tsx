@@ -937,7 +937,7 @@ export const ArrowBoard: React.FC<Props> = ({
         </div>
 
         {/* Classic Round Circular Buttons — Hint | Sight Lasers | Restart */}
-        <div className="flex flex-row justify-center items-center gap-6 py-3">
+        <div className="flex flex-row justify-center items-center gap-5 sm:gap-6 py-2.5 sm:py-3">
           <button
             disabled={hints === 0 && isAdBusy}
             onClick={handleHintClick}
@@ -1000,12 +1000,12 @@ export const ArrowBoard: React.FC<Props> = ({
       {/* Restart Confirmation Modal (no expensive backdrop-blur on Android) */}
       {showRestartConfirm && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-5"
+          className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4"
           onClick={() => setShowRestartConfirm(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 flex flex-col items-center text-center"
+            className="w-full max-w-xs max-h-[92dvh] overflow-y-auto no-scrollbar bg-white rounded-3xl p-5 sm:p-6 shadow-2xl border border-slate-200 flex flex-col items-center text-center"
           >
             <div
               className={`w-16 h-16 rounded-full border flex items-center justify-center mb-3 ${

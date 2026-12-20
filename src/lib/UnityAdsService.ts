@@ -13,6 +13,8 @@ interface NativeUnityAdsPlugin {
   removeBanner?: () => Promise<void>;
   loadRewarded?: (opts: { placementId: string }) => Promise<{ loaded?: boolean; placementId?: string }>;
   showRewarded?: (opts: { placementId: string }) => Promise<{ rewarded?: boolean; state?: string }>;
+  loadInterstitial?: (opts: { placementId: string }) => Promise<{ loaded?: boolean; placementId?: string }>;
+  showInterstitial?: (opts: { placementId: string }) => Promise<{ shown?: boolean; state?: string }>;
   addListener?: (
     eventName: string,
     listenerFunc: (info: unknown) => void
@@ -31,6 +33,7 @@ export const UNITY_ADS_CONFIG = {
   gameId: '800544190',
   rewardedPlacementId: 'BP_Rewarded_Android',
   bannerPlacementId: 'BP_Banner_Android',
+  interstitialPlacementId: 'BP_Interstitial_Android',
   bannerWidth: 320,
   bannerHeight: 50,
 } as const;
@@ -70,10 +73,20 @@ function getNativeUnityAds(): NativeUnityAdsPlugin | null {
   return null;
 }
 
-const INIT_RETRY_DELAYS_MS = [5000, 10000, 20000, 30000];
+function extractErrorCode(err: unknown): string {
+  if (!err) return '';
+  if (typeof err === 'string') return err.split(':')[0].trim().slice(0, 32);
+  const e = err as { code?: string; message?: string };
+  if (e.code && typeof e.code === 'string') return e.code.slice(0, 32);
+  if (e.message && typeof e.message === 'string') return e.message.split(':')[0].trim().slice(0, 32);
+  return '';
+}
+
+const INIT_RETRY_DELAYS_MS = [4000, 8000, 16000, 30000];
 const BANNER_RETRY_DELAYS_MS = [15000, 30000, 45000, 60000];
 const REWARD_RETRY_DELAYS_MS = [10000, 20000, 35000, 60000];
-const REWARD_WAIT_TIMEOUT_MS = 18000;
+const INTERSTITIAL_RETRY_DELAYS_MS = [12000, 24000, 40000, 60000];
+const AD_WAIT_TIMEOUT_MS = 18000;
 const HIDE_BANNER_DEBOUNCE_MS = 180;
 
 let initPromise: Promise<boolean> | null = null;
@@ -81,8 +94,9 @@ let initRetryCount = 0;
 let initRetryTimer: number | null = null;
 let listenersAttached = false;
 let globalEventsAttached = false;
+let lastInitErrorCode = '';
 
-// Banner state (Home screen only)
+// Banner state (Home & Gameplay)
 let bannerShouldBeVisible = false;
 let bannerLoaded = false;
 let bannerHeightPx: number = UNITY_ADS_CONFIG.bannerHeight;
@@ -93,12 +107,21 @@ let bannerQueue: Promise<void> = Promise.resolve();
 const bannerHeightListeners = new Set<(h: number) => void>();
 const bannerStateListeners = new Set<(loaded: boolean) => void>();
 
-// Rewarded state (strict validation + anti-duplicate guard)
+// Rewarded state
 let rewardedReady = false;
 let rewardedLoading = false;
 let rewardedLoadPromise: Promise<boolean> | null = null;
 let rewardedRetryCount = 0;
 let rewardedRetryTimer: number | null = null;
+
+// Interstitial state
+let interstitialReady = false;
+let interstitialLoading = false;
+let interstitialLoadPromise: Promise<boolean> | null = null;
+let interstitialRetryCount = 0;
+let interstitialRetryTimer: number | null = null;
+
+// Shared busy/dedup state
 let adBusyState: AdBusyState = 'idle';
 let activeRewardRequestId = 0;
 const claimedRequestIds = new Set<number>();
@@ -138,6 +161,13 @@ function clearRewardRetry() {
   }
 }
 
+function clearInterstitialRetry() {
+  if (interstitialRetryTimer !== null) {
+    window.clearTimeout(interstitialRetryTimer);
+    interstitialRetryTimer = null;
+  }
+}
+
 function notifyBannerHeight(h: number) {
   const clamped = Math.max(50, Math.min(96, Math.round(h)));
   if (clamped === bannerHeightPx) return;
@@ -160,6 +190,7 @@ function scheduleInitRetry() {
     ensureInitialized().then((ready) => {
       if (!ready) return;
       UnityAdsService.preloadRewarded();
+      UnityAdsService.preloadInterstitial();
       if (bannerShouldBeVisible && !bannerLoaded) {
         UnityAdsService.showHomeBanner();
       }
@@ -196,6 +227,19 @@ function scheduleRewardedRetry() {
   }, delay);
 }
 
+function scheduleInterstitialRetry() {
+  if (interstitialRetryTimer !== null || interstitialReady) return;
+  const delay =
+    INTERSTITIAL_RETRY_DELAYS_MS[
+      Math.min(interstitialRetryCount, INTERSTITIAL_RETRY_DELAYS_MS.length - 1)
+    ];
+  interstitialRetryCount += 1;
+  interstitialRetryTimer = window.setTimeout(() => {
+    interstitialRetryTimer = null;
+    UnityAdsService.preloadInterstitial();
+  }, delay);
+}
+
 async function requestShowBanner(unity: NativeUnityAdsPlugin) {
   await unity.showBanner?.({
     placementId: UNITY_ADS_CONFIG.bannerPlacementId,
@@ -212,9 +256,11 @@ function attachGlobalLifecycleListeners() {
     initRetryCount = 0;
     bannerRetryCount = 0;
     rewardedRetryCount = 0;
+    interstitialRetryCount = 0;
     clearInitRetry();
     clearBannerRetry();
     clearRewardRetry();
+    clearInterstitialRetry();
     ensureInitialized().then((ready) => {
       if (!ready) return;
       if (bannerShouldBeVisible && !bannerLoaded) {
@@ -222,6 +268,9 @@ function attachGlobalLifecycleListeners() {
       }
       if (!rewardedReady && !rewardedLoading) {
         UnityAdsService.preloadRewarded();
+      }
+      if (!interstitialReady && !interstitialLoading) {
+        UnityAdsService.preloadInterstitial();
       }
     });
   });
@@ -237,6 +286,9 @@ function attachGlobalLifecycleListeners() {
         if (!rewardedReady && !rewardedLoading) {
           UnityAdsService.preloadRewarded();
         }
+        if (!interstitialReady && !interstitialLoading) {
+          UnityAdsService.preloadInterstitial();
+        }
       });
     }
   });
@@ -249,14 +301,17 @@ function attachListeners(unity: NativeUnityAdsPlugin) {
   try {
     unity.addListener('unityInitialized', () => {
       initRetryCount = 0;
+      lastInitErrorCode = '';
       clearInitRetry();
       UnityAdsService.preloadRewarded();
+      UnityAdsService.preloadInterstitial();
       if (bannerShouldBeVisible && !bannerLoaded) {
         UnityAdsService.showHomeBanner();
       }
     });
 
-    unity.addListener('unityInitFailed', () => {
+    unity.addListener('unityInitFailed', (info) => {
+      lastInitErrorCode = extractErrorCode(info);
       initPromise = null;
       scheduleInitRetry();
     });
@@ -306,6 +361,29 @@ function attachListeners(unity: NativeUnityAdsPlugin) {
       setAdBusyState('idle');
       UnityAdsService.preloadRewarded();
     });
+
+    unity.addListener('interstitialLoaded', () => {
+      interstitialReady = true;
+      interstitialLoading = false;
+      interstitialRetryCount = 0;
+      clearInterstitialRetry();
+    });
+
+    unity.addListener('interstitialFailedToLoad', () => {
+      interstitialReady = false;
+      interstitialLoading = false;
+      scheduleInterstitialRetry();
+    });
+
+    unity.addListener('interstitialOpened', () => {
+      setAdBusyState('showing');
+    });
+
+    unity.addListener('interstitialDismissed', () => {
+      interstitialReady = false;
+      setAdBusyState('idle');
+      UnityAdsService.preloadInterstitial();
+    });
   } catch {
     // Ignore listener attachment errors on restricted environments
   }
@@ -318,17 +396,18 @@ function ensureInitialized(): Promise<boolean> {
     return Promise.resolve(false);
   }
   attachListeners(unity);
-  // Omit testMode so native Android automatically enables testMode on debug APKs and live mode on release APKs
   initPromise = unity
     .initialize({
       gameId: UNITY_ADS_CONFIG.gameId,
     })
     .then(() => {
       initRetryCount = 0;
+      lastInitErrorCode = '';
       clearInitRetry();
       return true;
     })
-    .catch(() => {
+    .catch((err) => {
+      lastInitErrorCode = extractErrorCode(err);
       initPromise = null;
       scheduleInitRetry();
       return false;
@@ -351,10 +430,17 @@ function enqueueBannerOp(op: (unity: NativeUnityAdsPlugin) => Promise<void>) {
     .catch(() => {});
 }
 
-export interface RewardedHintCallbacks {
+export interface RewardedCallbacks {
   onReward: () => void;
   onUnavailable?: (message: string) => void;
   onSkipped?: () => void;
+}
+
+function formatUnavailableMessage(code?: string): string {
+  if (!code) {
+    return 'Ad unavailable right now. Please try again shortly.';
+  }
+  return `Ad unavailable (${code}). Please check internet or try again.`;
 }
 
 export const UnityAdsService = {
@@ -399,6 +485,7 @@ export const UnityAdsService = {
     ensureInitialized().then((ready) => {
       if (!ready) return;
       UnityAdsService.preloadRewarded();
+      UnityAdsService.preloadInterstitial();
       if (bannerShouldBeVisible && !bannerLoaded) {
         UnityAdsService.showHomeBanner();
       }
@@ -483,14 +570,91 @@ export const UnityAdsService = {
     return rewardedLoadPromise;
   },
 
-  watchRewardedAdForHint: ({ onReward, onUnavailable, onSkipped }: RewardedHintCallbacks) => {
+  preloadInterstitial: (): Promise<boolean> => {
+    const unity = getNativeUnityAds();
+    if (!unity?.loadInterstitial) return Promise.resolve(false);
+    if (interstitialReady) return Promise.resolve(true);
+    if (interstitialLoading && interstitialLoadPromise) return interstitialLoadPromise;
+
+    clearInterstitialRetry();
+    interstitialLoading = true;
+    interstitialLoadPromise = ensureInitialized()
+      .then((ready) => {
+        if (!ready || !unity.loadInterstitial) {
+          interstitialLoading = false;
+          scheduleInterstitialRetry();
+          return false;
+        }
+        return unity
+          .loadInterstitial({ placementId: UNITY_ADS_CONFIG.interstitialPlacementId })
+          .then((res) => {
+            const ok = Boolean(res?.loaded);
+            interstitialReady = ok;
+            interstitialLoading = false;
+            if (ok) {
+              interstitialRetryCount = 0;
+            } else {
+              scheduleInterstitialRetry();
+            }
+            return ok;
+          })
+          .catch(() => {
+            interstitialReady = false;
+            interstitialLoading = false;
+            scheduleInterstitialRetry();
+            return false;
+          });
+      })
+      .finally(() => {
+        interstitialLoadPromise = null;
+      });
+
+    return interstitialLoadPromise;
+  },
+
+  showInterstitial: (onComplete: () => void) => {
+    const unity = getNativeUnityAds();
+    if (!unity?.showInterstitial || adBusyState !== 'idle') {
+      onComplete();
+      return;
+    }
+
+    setAdBusyState('loading');
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeoutTimer);
+      setAdBusyState('idle');
+      UnityAdsService.preloadInterstitial();
+      onComplete();
+    };
+
+    const timeoutTimer = window.setTimeout(finish, AD_WAIT_TIMEOUT_MS);
+
+    ensureInitialized()
+      .then((ready) => {
+        if (finished) return;
+        if (!ready || !unity.showInterstitial) {
+          finish();
+          return;
+        }
+        interstitialReady = false;
+        return unity
+          .showInterstitial({ placementId: UNITY_ADS_CONFIG.interstitialPlacementId })
+          .then(finish)
+          .catch(finish);
+      })
+      .catch(finish);
+  },
+
+  watchRewardedAd: ({ onReward, onUnavailable, onSkipped }: RewardedCallbacks) => {
     if (adBusyState !== 'idle') {
       return;
     }
 
     const unity = getNativeUnityAds();
     if (!unity?.showRewarded) {
-      // No fake ads in web preview
       onUnavailable?.('Rewarded ads are available in the Android app.');
       return;
     }
@@ -499,29 +663,33 @@ export const UnityAdsService = {
     setAdBusyState('loading');
 
     let timedOut = false;
+    let lastCode = '';
     const timeoutTimer = window.setTimeout(() => {
       timedOut = true;
       setAdBusyState('idle');
-      onUnavailable?.('Ad is unavailable right now. Please try again shortly.');
+      onUnavailable?.(formatUnavailableMessage('TIMEOUT'));
       scheduleRewardedRetry();
-    }, REWARD_WAIT_TIMEOUT_MS);
+    }, AD_WAIT_TIMEOUT_MS);
 
     ensureInitialized()
       .then((ready) => {
         if (timedOut) return null;
         if (!ready || !unity.showRewarded) {
+          lastCode = lastInitErrorCode || 'NOT_INITIALIZED';
           return { rewarded: false, state: 'INIT_FAILED' };
         }
         rewardedReady = false;
         return unity
           .showRewarded({ placementId: UNITY_ADS_CONFIG.rewardedPlacementId })
-          .catch(() => ({ rewarded: false, state: 'LOAD_OR_SHOW_FAILED' }));
+          .catch((err) => {
+            lastCode = extractErrorCode(err);
+            return { rewarded: false, state: 'LOAD_OR_SHOW_FAILED' };
+          });
       })
       .then((res) => {
         window.clearTimeout(timeoutTimer);
         if (timedOut || !res) return;
 
-        // Strict reward validation: grant exactly once ONLY when COMPLETED callback fired
         if (res.rewarded === true && res.state === 'COMPLETED') {
           if (!claimedRequestIds.has(requestId)) {
             claimedRequestIds.add(requestId);
@@ -530,14 +698,14 @@ export const UnityAdsService = {
         } else if (res.state === 'SKIPPED') {
           onSkipped?.();
         } else {
-          onUnavailable?.('Ad is unavailable right now. Please try again shortly.');
+          onUnavailable?.(formatUnavailableMessage(lastCode));
           scheduleRewardedRetry();
         }
       })
-      .catch(() => {
+      .catch((err) => {
         window.clearTimeout(timeoutTimer);
         if (!timedOut) {
-          onUnavailable?.('Ad is unavailable right now. Please try again shortly.');
+          onUnavailable?.(formatUnavailableMessage(extractErrorCode(err)));
           scheduleRewardedRetry();
         }
       })
@@ -547,5 +715,9 @@ export const UnityAdsService = {
         }
         UnityAdsService.preloadRewarded();
       });
+  },
+
+  watchRewardedAdForHint: (callbacks: RewardedCallbacks) => {
+    UnityAdsService.watchRewardedAd(callbacks);
   },
 };

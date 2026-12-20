@@ -25,7 +25,7 @@ import {
 
 type Screen = 'splash' | 'home' | 'settings' | 'gameplay' | 'shop';
 
-const MAX_EXTRA_SPINS_PER_DAY = 3;
+const FREE_SPIN_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('splash');
@@ -150,13 +150,9 @@ export default function App() {
   const handleClaimReward = () => {
     if (!save || adBusyState !== 'idle') return;
     const matchNumber = save.totalLevelsCompleted + 1;
-    // Show Unity Rewarded Ad (BP_Rewarded_Android) after every 2nd completed match
+    // Show Unity Interstitial Ad (BP_Interstitial_Android) after every 2nd completed match
     if (matchNumber % 2 === 0 && UnityAdsService.isNative()) {
-      UnityAdsService.watchRewardedAdForHint({
-        onReward: () => finishWinAndAdvance(1),
-        onSkipped: () => finishWinAndAdvance(1),
-        onUnavailable: () => finishWinAndAdvance(1),
-      });
+      UnityAdsService.showInterstitial(() => finishWinAndAdvance(1));
       return;
     }
     finishWinAndAdvance(1);
@@ -164,7 +160,7 @@ export default function App() {
 
   const handleClaimDouble = () => {
     if (adBusyState !== 'idle') return;
-    UnityAdsService.watchRewardedAdForHint({
+    UnityAdsService.watchRewardedAd({
       onReward: () => finishWinAndAdvance(2),
       onSkipped: () => {
         showToast('Ad skipped — watch the full ad for x2 coins.');
@@ -295,9 +291,26 @@ export default function App() {
     [showToast]
   );
 
+  const handleWatchAdForSpin = useCallback(
+    (onRewarded: () => void) => {
+      if (UnityAdsService.getAdBusyState() !== 'idle') return;
+      UnityAdsService.watchRewardedAd({
+        onReward: onRewarded,
+        onSkipped: () => {
+          showToast('Ad skipped — watch the full ad to spin.');
+        },
+        onUnavailable: (msg) => {
+          showToast(msg);
+        },
+      });
+    },
+    [showToast]
+  );
+
   const handleSpinWin = useCallback(
     (prize: SpinPrize, usedExtra: boolean) => {
       const todayKey = getTodayKey();
+      const now = Date.now();
       setSave((prev) => {
         if (!prev) return prev;
         const extraUsedToday = prev.extraSpinDate === todayKey ? prev.extraSpinsUsed : 0;
@@ -306,6 +319,7 @@ export default function App() {
           coins: prev.coins + prize.coins,
           hints: prev.hints + prize.hints,
           lastSpinDate: usedExtra ? prev.lastSpinDate : todayKey,
+          lastSpinTimestamp: usedExtra ? prev.lastSpinTimestamp : now,
           extraSpinDate: usedExtra ? todayKey : prev.extraSpinDate,
           extraSpinsUsed: usedExtra ? extraUsedToday + 1 : extraUsedToday,
         };
@@ -375,27 +389,34 @@ export default function App() {
 
   if (!save || !loginStatus || !nextMeta) return null;
 
-  const freeSpinAvailable = save.lastSpinDate !== today;
-  const extraSpinsUsed = save.extraSpinDate === today ? save.extraSpinsUsed : 0;
-  const extraSpinsLeft = Math.max(0, MAX_EXTRA_SPINS_PER_DAY - extraSpinsUsed);
+  const nowMs = Date.now();
+  let nextFreeSpinAt: number | null = null;
+  if (typeof save.lastSpinTimestamp === 'number' && save.lastSpinTimestamp > 0) {
+    nextFreeSpinAt = save.lastSpinTimestamp + FREE_SPIN_COOLDOWN_MS;
+  } else if (save.lastSpinDate === today) {
+    const nextMidnight = new Date();
+    nextMidnight.setHours(24, 0, 0, 0);
+    nextFreeSpinAt = nextMidnight.getTime();
+  }
+  const freeSpinAvailable = nextFreeSpinAt === null || nowMs >= nextFreeSpinAt;
 
   return (
     <div className="w-full h-dvh bg-[#F3F6FB] text-slate-900 font-sans overflow-hidden flex flex-col relative">
-      {/* Global toast */}
+      {/* Global toast positioned cleanly below top header / safe area */}
       {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[110] bg-slate-900 text-white text-sm font-semibold px-4 py-2.5 rounded-2xl shadow-lg whitespace-nowrap">
+        <div className="fixed top-[calc(max(env(safe-area-inset-top),12px)+64px)] left-1/2 -translate-x-1/2 z-[110] bg-slate-900/95 text-white text-sm font-semibold px-4 py-2.5 rounded-2xl shadow-lg max-w-[calc(100vw-32px)] text-center leading-snug pointer-events-none">
           {toast}
         </div>
       )}
 
-      {/* Professional Rewarded Ad Loading Indicator */}
+      {/* Professional Ad Loading Indicator */}
       {adBusyState === 'loading' && (
         <div className="fixed inset-0 z-[120] bg-slate-950/75 flex flex-col items-center justify-center p-6 text-center">
           <div className="bg-white rounded-3xl px-7 py-6 flex flex-col items-center border border-slate-200 max-w-xs w-full">
             <div className="animate-spin rounded-full h-10 w-10 border-4 border-slate-200 border-t-blue-600 mb-3" />
             <div className="font-display text-lg font-extrabold text-slate-900">Loading Ad...</div>
             <p className="text-xs text-slate-500 mt-1">
-              Your hint unlocks only after watching the ad.
+              Please wait a moment...
             </p>
           </div>
         </div>
@@ -490,11 +511,11 @@ export default function App() {
               </div>
             </header>
 
-            {/* Centered Classic Home Layout */}
-            <main className="flex-1 flex flex-col items-center justify-center px-safe pb-safe max-w-md mx-auto w-full text-center">
+            {/* Centered Mobile-Friendly Classic Home Layout */}
+            <main className="flex-1 min-h-0 flex flex-col items-center justify-center overflow-y-auto no-scrollbar py-3 px-safe pb-safe max-w-md mx-auto w-full text-center">
               {/* Emblem */}
-              <div className="w-24 h-24 rounded-[30px] bg-gradient-to-b from-blue-500 to-blue-700 border-b-[6px] border-blue-900 shadow-lg flex items-center justify-center mb-6">
-                <svg viewBox="0 0 120 120" className="w-16 h-16">
+              <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[26px] sm:rounded-[30px] bg-gradient-to-b from-blue-500 to-blue-700 border-b-[6px] border-blue-900 shadow-lg flex items-center justify-center mb-4 sm:mb-6 shrink-0">
+                <svg viewBox="0 0 120 120" className="w-13 h-13 sm:w-16 sm:h-16">
                   <path
                     d="M 28 84 C 28 52 28 38 56 38 L 84 38"
                     stroke="#FFFFFF"
@@ -531,11 +552,11 @@ export default function App() {
               </div>
 
               {/* Title */}
-              <h1 className="font-display text-5xl font-extrabold text-slate-900 tracking-tight leading-[1.02]">
+              <h1 className="font-display text-4xl sm:text-5xl font-extrabold text-slate-900 tracking-tight leading-[1.02]">
                 Tap Away
                 <span className="block text-blue-600 mt-0.5">Arrows</span>
               </h1>
-              <p className="text-sm font-semibold text-slate-500 mt-3 mb-9 tabular-nums">
+              <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-2 sm:mt-3 mb-6 sm:mb-9 tabular-nums">
                 Level {save.currentLevel} · {nextMeta.shape.name} ·{' '}
                 <span
                   className={
@@ -553,10 +574,10 @@ export default function App() {
               </p>
 
               {/* Matching Glossy 3D Pill Buttons */}
-              <div className="w-full max-w-[300px] flex flex-col gap-3.5">
+              <div className="w-full max-w-[300px] flex flex-col gap-3 sm:gap-3.5 shrink-0">
                 <button
                   onClick={() => startLevel(save.currentLevel, false)}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-blue-500 via-blue-600 to-blue-700 border-b-[5px] border-blue-900 text-white font-display text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
+                  className="relative overflow-hidden w-full min-h-[54px] sm:min-h-[60px] rounded-full bg-gradient-to-b from-blue-500 via-blue-600 to-blue-700 border-b-[5px] border-blue-900 text-white font-display text-lg sm:text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
                   <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/25" />
                   <Play size={22} className="fill-white relative z-10" />
@@ -565,7 +586,7 @@ export default function App() {
 
                 <button
                   onClick={() => startLevel(1, true)}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-amber-400 via-orange-500 to-orange-600 border-b-[5px] border-orange-800 text-white font-display text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
+                  className="relative overflow-hidden w-full min-h-[54px] sm:min-h-[60px] rounded-full bg-gradient-to-b from-amber-400 via-orange-500 to-orange-600 border-b-[5px] border-orange-800 text-white font-display text-lg sm:text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
                   <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/25" />
                   <Trophy size={21} className="relative z-10 shrink-0" />
@@ -574,7 +595,7 @@ export default function App() {
 
                 <button
                   onClick={openShop}
-                  className="relative overflow-hidden w-full min-h-[60px] rounded-full bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-b-[5px] border-slate-950 text-white font-display text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
+                  className="relative overflow-hidden w-full min-h-[54px] sm:min-h-[60px] rounded-full bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-b-[5px] border-slate-950 text-white font-display text-lg sm:text-xl font-extrabold flex items-center justify-center gap-2.5 active:translate-y-[2px] active:border-b-[3px] transition-transform"
                 >
                   <span className="pointer-events-none absolute inset-x-6 top-1 h-2 rounded-full bg-white/15" />
                   <Palette size={21} className="relative z-10 shrink-0 text-amber-300" />
@@ -717,21 +738,21 @@ export default function App() {
         {screen === 'gameplay' && currentLevelData && (
           <div className="flex-1 flex flex-col bg-[#F3F6FB] absolute inset-0">
             {/* Compact Top Bar */}
-            <header className="pt-safe pb-2 px-safe shrink-0">
+            <header className="pt-safe pb-1.5 sm:pb-2 px-safe shrink-0">
               <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
                 <button
                   onClick={goHome}
                   aria-label="Back to home"
-                  className="w-11 h-11 rounded-2xl bg-white border border-slate-200/80 text-slate-700 flex items-center justify-center active:scale-95 transition-transform shrink-0"
+                  className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white border border-slate-200/80 text-slate-700 flex items-center justify-center active:scale-95 transition-transform shrink-0"
                 >
-                  <ArrowLeft size={22} />
+                  <ArrowLeft size={21} />
                 </button>
 
                 <div className="flex flex-col items-center min-w-0">
-                  <span className="font-display font-bold text-slate-900 text-lg leading-tight truncate">
+                  <span className="font-display font-bold text-slate-900 text-base sm:text-lg leading-tight truncate">
                     {isDaily ? 'Daily Challenge' : `Level ${save.currentLevel}`}
                   </span>
-                  <div className="text-xs font-medium text-slate-500 flex items-center gap-1.5 leading-tight truncate">
+                  <div className="text-[11px] sm:text-xs font-medium text-slate-500 flex items-center gap-1.5 leading-tight truncate">
                     <span>{currentLevelData.name}</span>
                     <span aria-hidden="true">·</span>
                     <span
@@ -748,19 +769,19 @@ export default function App() {
                       {currentLevelData.difficulty}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 mt-1" aria-label={`${lives} lives remaining`}>
+                  <div className="flex items-center gap-1 mt-0.5 sm:mt-1" aria-label={`${lives} lives remaining`}>
                     {[0, 1, 2].map((i) => (
                       <Heart
                         key={i}
-                        size={15}
+                        size={14}
                         className={i < lives ? 'text-rose-500 fill-rose-500' : 'text-slate-300'}
                       />
                     ))}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 bg-white border border-amber-200 border-b-[3px] border-b-amber-300 pl-2 pr-3 py-1 rounded-full shadow-sm text-sm font-display font-extrabold text-slate-900 tabular-nums shrink-0">
-                  <CoinIcon size={20} />
+                <div className="flex items-center gap-1.5 bg-white border border-amber-200 border-b-[3px] border-b-amber-300 pl-2 pr-2.5 sm:pr-3 py-1 rounded-full shadow-sm text-sm font-display font-extrabold text-slate-900 tabular-nums shrink-0">
+                  <CoinIcon size={19} />
                   <span>{save.coins}</span>
                 </div>
               </div>
@@ -787,12 +808,12 @@ export default function App() {
             {/* Voluntary Extra Hint Modal when out of free hints */}
             {showHintAdModal && (
               <div
-                className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-5"
+                className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-4"
                 onClick={() => adBusyState === 'idle' && setShowHintAdModal(false)}
               >
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="bg-white rounded-3xl p-6 w-full max-w-sm flex flex-col items-center text-center border border-slate-200"
+                  className="bg-white rounded-3xl p-5 sm:p-6 w-full max-w-sm max-h-[92dvh] overflow-y-auto no-scrollbar flex flex-col items-center text-center border border-slate-200"
                 >
                   <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3.5">
                     <Lightbulb size={32} />
@@ -834,8 +855,8 @@ export default function App() {
 
             {/* Win & Lose Modals */}
             {showWinModal && (
-              <div className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-5">
-                <div className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center border border-slate-200">
+              <div className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-4">
+                <div className="bg-white rounded-3xl p-5 sm:p-7 w-full max-w-sm max-h-[92dvh] overflow-y-auto no-scrollbar flex flex-col items-center border border-slate-200">
                   <div className="flex items-center gap-2 mb-4">
                     <Star size={34} className="text-amber-400 fill-amber-400" />
                     <Star size={44} className="text-amber-400 fill-amber-400 -mt-3" />
@@ -889,8 +910,8 @@ export default function App() {
             )}
 
             {showLoseModal && (
-              <div className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-5">
-                <div className="bg-white rounded-3xl p-7 w-full max-w-sm flex flex-col items-center border border-slate-200">
+              <div className="fixed inset-0 z-50 bg-slate-950/72 flex items-center justify-center p-4">
+                <div className="bg-white rounded-3xl p-5 sm:p-7 w-full max-w-sm max-h-[92dvh] overflow-y-auto no-scrollbar flex flex-col items-center border border-slate-200">
                   <div className="w-18 h-18 bg-rose-50 rounded-2xl flex items-center justify-center mb-4">
                     <Heart size={36} className="text-rose-500 fill-rose-500" />
                   </div>
@@ -942,8 +963,10 @@ export default function App() {
       <DailySpinModal
         isOpen={showDailySpin}
         freeSpinAvailable={freeSpinAvailable}
-        extraSpinsLeft={extraSpinsLeft}
+        nextFreeSpinAt={nextFreeSpinAt}
+        isAdBusy={adBusyState !== 'idle'}
         onWinPrize={handleSpinWin}
+        onWatchAdForSpin={handleWatchAdForSpin}
         onClose={closeDailySpin}
       />
     </div>

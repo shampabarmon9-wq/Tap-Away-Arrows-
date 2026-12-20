@@ -12,7 +12,8 @@
     "UnityAds": {
       "gameId": "800544190",
       "rewardedAdId": "BP_Rewarded_Android",
-      "bannerAdId": "BP_Banner_Android"
+      "bannerAdId": "BP_Banner_Android",
+      "interstitialAdId": "BP_Interstitial_Android"
     }
   }
 }

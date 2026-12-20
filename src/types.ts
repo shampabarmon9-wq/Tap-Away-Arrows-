@@ -43,6 +43,7 @@ export interface SaveData {
   totalLevelsCompleted: number;
   dailyLogin: DailyLoginState;
   lastSpinDate: string | null;
+  lastSpinTimestamp?: number | null;
   extraSpinDate: string | null;
   extraSpinsUsed: number;
   lastDailyChallengeDate: string | null;

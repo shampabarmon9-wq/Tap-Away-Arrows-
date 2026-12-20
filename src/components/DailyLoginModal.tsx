@@ -63,7 +63,7 @@ export const DailyLoginModal: React.FC<Props> = React.memo(({ isOpen, dailyLogin
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[380px] rounded-[34px] p-6 border border-amber-400/45 relative bg-[#0F172A]"
+        className="w-full max-w-[380px] max-h-[92dvh] overflow-y-auto no-scrollbar rounded-[30px] sm:rounded-[34px] p-5 sm:p-6 border border-amber-400/45 relative bg-[#0F172A]"
       >
         {/* Header */}
         <div className="flex items-start justify-between mb-5 relative z-10">
